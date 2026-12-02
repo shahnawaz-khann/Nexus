@@ -434,4 +434,39 @@ describe('Phase 3 — Intelligence, Execution, Approval, Verification & Recovery
     expect(retryRes.body.data.actions[0].attemptCount).toBe(1); // Never re-executed!
     expect(retryRes.body.data.actions[0].verificationStatus).toBe(VerificationStatus.VERIFIED);
   });
+
+  it('rejects workflow execution by an unauthorized VIEWER before creating an execution row', async () => {
+    const { ownerToken, orgId, wsId } = await seedOrgWithManagerAndOwner();
+    const viewerToken = authHeader('p3_viewer', 'viewer@nexus.test', 'Victor Viewer');
+    const viewerMe = await request(app).get('/api/v1/me').set('Authorization', viewerToken);
+    await prisma.organizationMember.create({
+      data: { organizationId: orgId, userId: viewerMe.body.data.id, role: OrgRole.VIEWER },
+    });
+
+    const wfRes = await request(app)
+      .post('/api/v1/intent/interpret')
+      .set('Authorization', ownerToken)
+      .set('X-Organization-Id', orgId)
+      .set('X-Workspace-Id', wsId)
+      .send({ command: 'Generate a report of all projects' });
+
+    const wfId = wfRes.body.data.workflow.id as string;
+
+    // Force workflow to READY with a mutating step to verify execute pre-flight RBAC
+    await prisma.workflowStep.update({
+      where: { workflowId_stepOrder: { workflowId: wfId, stepOrder: 1 } },
+      data: { requiredPermission: 'task:create' },
+    });
+
+    const execRes = await request(app)
+      .post(`/api/v1/workflows/${wfId}/execute`)
+      .set('Authorization', viewerToken)
+      .set('X-Organization-Id', orgId)
+      .set('X-Workspace-Id', wsId)
+      .send({ idempotencyKey: 'viewer-blocked-exec' });
+
+    expect(execRes.status).toBe(403);
+    const execCount = await prisma.workflowExecution.count({ where: { workflowId: wfId } });
+    expect(execCount).toBe(0);
+  });
 });

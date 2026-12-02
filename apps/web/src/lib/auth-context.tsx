@@ -17,7 +17,10 @@ export interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function isTestAuthEnabled(): boolean {
-  return process.env.NEXT_PUBLIC_AUTH_PROVIDER === 'test';
+  return (
+    process.env.NODE_ENV !== 'production' &&
+    process.env.NEXT_PUBLIC_AUTH_PROVIDER === 'test'
+  );
 }
 
 export function TestAuthSessionProvider({ children }: { children: React.ReactNode }) {

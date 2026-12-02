@@ -13,6 +13,7 @@ import { createV1Router } from './routes/v1.js';
 
 export function createApp(env: Env): express.Express {
   const app = express();
+  app.set('trust proxy', 1);
 
   app.use(helmet());
   app.use(

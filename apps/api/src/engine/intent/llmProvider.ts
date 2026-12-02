@@ -74,6 +74,14 @@ export class GeminiLLMProvider implements LLMProvider {
         }),
       });
 
+      if (response.status === 429) {
+        throw new AppError(
+          429,
+          ApiErrorCode.RATE_LIMITED,
+          'AI provider rate limit exceeded; please retry shortly',
+        );
+      }
+
       if (!response.ok) {
         throw new AppError(
           502,

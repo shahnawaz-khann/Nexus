@@ -17,6 +17,9 @@ const server = app.listen(env.PORT, () => {
   });
 });
 
+server.requestTimeout = 35_000;
+server.headersTimeout = 36_000;
+
 const reaperInterval = setInterval(() => {
   void reclaimStaleExecutions().catch((err) => {
     logger.error({ err }, 'Stale execution reaper failed');
@@ -26,6 +29,7 @@ reaperInterval.unref();
 
 async function shutdown(signal: string): Promise<void> {
   logger.info({ signal }, 'Graceful shutdown initiated');
+  clearInterval(reaperInterval);
   server.close(async () => {
     await disconnectPrisma();
     logger.info('NEXUS API server stopped cleanly');

@@ -21,7 +21,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import React, { useEffect, useState } from 'react';
 import { LoadingSkeleton, StatusPill } from '../../components/ui/primitives';
-import { apiFetch } from '../../lib/api';
+import { apiFetch, ApiClientError } from '../../lib/api';
 import { useNexusAuth } from '../../lib/auth-context';
 import { useTenant } from '../../lib/tenant-context';
 import type { NotificationDto } from '../../lib/types';
@@ -44,17 +44,21 @@ export default function AppShellLayout({ children }: { children: React.ReactNode
   const pathname = usePathname();
   const router = useRouter();
   const { isLoaded, isSignedIn, getToken, signOutSession } = useNexusAuth();
-  const { me, organizations, activeOrg, activeWorkspace, role, isLoading, setActiveTenant } =
+  const { me, organizations, activeOrg, activeWorkspace, role, isLoading, error, setActiveTenant } =
     useTenant();
   const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
+    if (error instanceof ApiClientError && error.status === 401) {
+      void signOutSession().then(() => router.replace('/sign-in'));
+      return;
+    }
     if (isLoaded && !isSignedIn) {
       router.replace('/sign-in');
     } else if (isLoaded && isSignedIn && !isLoading && organizations.length === 0) {
       router.replace('/onboarding');
     }
-  }, [isLoaded, isSignedIn, isLoading, organizations.length, router]);
+  }, [error, isLoaded, isSignedIn, isLoading, organizations.length, router, signOutSession]);
 
   const notificationsQuery = useQuery({
     queryKey: ['notifications', activeOrg?.id, activeWorkspace?.id],

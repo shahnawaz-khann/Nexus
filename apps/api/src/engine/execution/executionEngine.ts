@@ -73,7 +73,11 @@ export async function executeWorkflow(
     );
   }
 
-  // 3. Recompute planHash & verify approval integrity
+  // 3. Pre-flight RBAC check for the triggering user & planHash integrity check
+  for (const step of workflow.steps) {
+    assertPermission(tenant.role, step.requiredPermission as Permission);
+  }
+
   const recomputedHash = computePlanHash(
     workflow.steps.map((s) => ({
       stepOrder: s.stepOrder,

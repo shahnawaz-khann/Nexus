@@ -15,5 +15,10 @@
     "test": "pnpm -r test",
     "db:up": "docker compose up -d",
     "db:down": "docker compose down"
+  },
+  "pnpm": {
+    "overrides": {
+      "postcss": ">=8.5.23"
+    }
   }
 }
