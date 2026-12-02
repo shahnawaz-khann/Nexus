@@ -1,0 +1,24 @@
+# NEXUS — API Specification (`/api/v1`)
+
+## 1. Response Envelopes
+- **Success:** `{ "success": true, "data": { ... }, "message"?: "..." }`
+- **Error:** `{ "success": false, "error": { "code": "...", "message": "...", "details"?: ... }, "correlationId": "..." }`
+
+## 2. Route Groups & Auth Boundaries
+### Public
+- `GET /api/v1/health` — Checks process & PostgreSQL readiness (`200` healthy, `503` degraded).
+
+### Authenticated Only (Non-Tenant-Scoped Bootstrap)
+- `GET /api/v1/me`, `PATCH /api/v1/me`
+- `GET /api/v1/orgs`, `POST /api/v1/orgs`
+- `POST /api/v1/invitations/accept`
+
+### Authenticated + Tenant-Scoped (`X-Organization-Id`, `X-Workspace-Id`)
+- Organizations & Workspaces: `GET/PATCH /orgs/:orgId`, `GET/POST /orgs/:orgId/workspaces`, `PATCH /workspaces/:wsId`
+- Members & Invitations: `GET/POST /orgs/:orgId/members`, `POST /orgs/:orgId/invitations`, `PATCH /orgs/:orgId/members/:id/role`
+- Projects & Tasks: `GET/POST/PATCH/DELETE /projects`, `GET/POST/PATCH/DELETE /tasks`, `POST /tasks/:id/comments`
+- Intent & Workflows: `GET /intent/capabilities`, `POST /intent/interpret`, `POST /workflows/:id/clarify`, `GET /workflows`, `GET /workflows/:id`, `POST /workflows/:id/cancel`
+- Execution: `POST /workflows/:id/execute` (`Idempotency-Key`), `POST /executions/:id/retry`, `POST /executions/:id/cancel`, `GET /executions/:id`, `GET /executions`
+- Approvals: `GET /approvals`, `POST /approvals/:id/approve`, `POST /approvals/:id/reject`
+- Reports: `GET /reports`, `POST /reports/generate`, `GET /reports/:id/export?format=csv`
+- Audit & Notifications: `GET /audit-logs` (append-only, read-only), `GET /notifications`, `PATCH /notifications/:id/read`
