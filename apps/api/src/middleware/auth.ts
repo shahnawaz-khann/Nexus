@@ -3,13 +3,14 @@ import type { NextFunction, Request, Response } from 'express';
 import { getPrismaClient } from '../config/db.js';
 import { assertPermission } from '../core/permissions/permissionService.js';
 import type { AuthProvider } from '../domain/auth/authProvider.js';
-import { upsertUserProfile } from '../domain/auth/userProfileService.js';
+import { resolveAndSyncUserProfile } from '../domain/auth/userProfileService.js';
 import { AppError } from './errorHandler.js';
 
 export interface AuthUser {
   id: string;
   clerkUserId: string;
   email: string;
+  emailVerified: boolean;
   name: string;
 }
 
@@ -42,13 +43,14 @@ export function createRequireAuth(authProvider: AuthProvider) {
         throw new AppError(401, ApiErrorCode.UNAUTHORIZED, 'Empty Bearer token');
       }
 
-      const identity = await authProvider.verifyBearerToken(token);
-      const profile = await upsertUserProfile(identity);
+      const subject = await authProvider.verifyBearerToken(token);
+      const profile = await resolveAndSyncUserProfile(subject, authProvider);
 
       req.authUser = {
         id: profile.id,
         clerkUserId: profile.clerkUserId,
         email: profile.email,
+        emailVerified: profile.emailVerified,
         name: profile.name,
       };
       next();

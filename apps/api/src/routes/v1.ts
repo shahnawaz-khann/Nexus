@@ -140,6 +140,7 @@ export function createV1Router(authProvider: AuthProvider, llmProvider: LLMProvi
       const member = await acceptInvitation(
         req.authUser!.id,
         req.authUser!.email,
+        req.authUser!.emailVerified,
         input.token,
         req.correlationId,
       );

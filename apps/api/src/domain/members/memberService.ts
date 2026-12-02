@@ -85,11 +85,21 @@ export async function createInvitation(
 export async function acceptInvitation(
   userId: string,
   userEmail: string,
+  userEmailVerified: boolean,
   rawToken: string,
   correlationId: string,
 ) {
+  if (!userEmailVerified) {
+    throw new AppError(
+      403,
+      ApiErrorCode.FORBIDDEN,
+      'A verified primary email address is required to accept an invitation',
+    );
+  }
+
   const prisma = getPrismaClient();
   const tokenHash = hashToken(rawToken);
+  const normalizedUserEmail = userEmail.trim().toLowerCase();
 
   return prisma.$transaction(async (tx) => {
     const invitation = await tx.invitation.findUnique({
@@ -108,7 +118,7 @@ export async function acceptInvitation(
       throw new AppError(409, ApiErrorCode.CONFLICT, 'Invitation has expired');
     }
 
-    if (invitation.email.toLowerCase() !== userEmail.toLowerCase()) {
+    if (invitation.email.trim().toLowerCase() !== normalizedUserEmail) {
       throw new AppError(
         403,
         ApiErrorCode.FORBIDDEN,

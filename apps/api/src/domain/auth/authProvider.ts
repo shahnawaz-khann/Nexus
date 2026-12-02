@@ -1,4 +1,4 @@
-import { verifyToken } from '@clerk/backend';
+import { createClerkClient, verifyToken } from '@clerk/backend';
 import { ApiErrorCode } from '@nexus/shared';
 import type { Env } from '../../config/env.js';
 import { AppError } from '../../middleware/errorHandler.js';
@@ -6,50 +6,83 @@ import { AppError } from '../../middleware/errorHandler.js';
 export interface VerifiedIdentity {
   clerkUserId: string;
   email: string;
+  emailVerified: boolean;
   name: string;
 }
 
-export interface AuthProvider {
-  verifyBearerToken(token: string): Promise<VerifiedIdentity>;
+export interface VerifiedTokenSubject {
+  clerkUserId: string;
+  email?: string;
+  emailVerified?: boolean;
+  name?: string;
 }
 
-class ClerkAuthProvider implements AuthProvider {
-  constructor(private readonly secretKey: string) {}
+export interface AuthProvider {
+  verifyBearerToken(token: string): Promise<VerifiedTokenSubject>;
+  fetchRemoteProfile?(clerkUserId: string): Promise<VerifiedIdentity>;
+}
 
-  async verifyBearerToken(token: string): Promise<VerifiedIdentity> {
+export function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+export class ClerkAuthProvider implements AuthProvider {
+  private readonly clerkClient;
+
+  constructor(private readonly secretKey: string) {
+    this.clerkClient = createClerkClient({ secretKey });
+  }
+
+  async verifyBearerToken(token: string): Promise<VerifiedTokenSubject> {
     try {
       const payload = await verifyToken(token, { secretKey: this.secretKey });
       if (!payload.sub) {
         throw new AppError(401, ApiErrorCode.UNAUTHORIZED, 'Invalid authentication token');
       }
-      const email =
-        typeof payload.email === 'string'
-          ? payload.email
-          : `${payload.sub}@clerk.local`;
-      const name =
-        typeof payload.name === 'string' && payload.name.trim().length > 0
-          ? payload.name
-          : email.split('@')[0] ?? 'User';
-
       return {
         clerkUserId: payload.sub,
-        email,
-        name,
       };
     } catch (err) {
       if (err instanceof AppError) throw err;
       throw new AppError(401, ApiErrorCode.UNAUTHORIZED, 'Authentication token verification failed');
     }
   }
+
+  async fetchRemoteProfile(clerkUserId: string): Promise<VerifiedIdentity> {
+    const user = await this.clerkClient.users.getUser(clerkUserId);
+    const primaryEmail = user.emailAddresses.find(
+      (e) => e.id === user.primaryEmailAddressId,
+    ) ?? user.emailAddresses[0];
+
+    if (!primaryEmail?.emailAddress) {
+      throw new AppError(
+        403,
+        ApiErrorCode.FORBIDDEN,
+        'Authenticated account does not have a primary email address',
+      );
+    }
+
+    const email = normalizeEmail(primaryEmail.emailAddress);
+    const emailVerified = primaryEmail.verification?.status === 'verified';
+    const fullName = [user.firstName, user.lastName].filter(Boolean).join(' ').trim();
+    const name = fullName || user.username || email.split('@')[0] || 'User';
+
+    return {
+      clerkUserId,
+      email,
+      emailVerified,
+      name,
+    };
+  }
 }
 
 /**
  * Deterministic test-only AuthProvider.
- * Token format: `test:<clerkUserId>:<email>:<name>`
+ * Token format: `test:<clerkUserId>:<email>:<name>[:unverified]`
  * Strictly restricted to NODE_ENV === 'test'.
  */
 class TestAuthProvider implements AuthProvider {
-  async verifyBearerToken(token: string): Promise<VerifiedIdentity> {
+  async verifyBearerToken(token: string): Promise<VerifiedTokenSubject> {
     if (process.env.NODE_ENV !== 'test') {
       throw new AppError(500, ApiErrorCode.INTERNAL_ERROR, 'Test auth provider is disabled');
     }
@@ -57,10 +90,23 @@ class TestAuthProvider implements AuthProvider {
     if (parts.length < 3 || parts[0] !== 'test' || !parts[1] || !parts[2]) {
       throw new AppError(401, ApiErrorCode.UNAUTHORIZED, 'Invalid test bearer token');
     }
+    if (parts[2] === 'missing') {
+      throw new AppError(
+        403,
+        ApiErrorCode.FORBIDDEN,
+        'Authenticated account does not have a primary email address',
+      );
+    }
+    const email = normalizeEmail(parts[2]);
+    const name =
+      parts[3] && parts[3].trim().length > 0 ? parts[3].trim() : email.split('@')[0] ?? 'Test User';
+    const emailVerified = parts[4] !== 'unverified';
+
     return {
       clerkUserId: parts[1],
-      email: parts[2],
-      name: parts[3] && parts[3].trim().length > 0 ? parts[3] : parts[2].split('@')[0] ?? 'Test User',
+      email,
+      emailVerified,
+      name,
     };
   }
 }

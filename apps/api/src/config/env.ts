@@ -7,6 +7,7 @@ const envSchema = z
     TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(1),
     CORS_ORIGIN: z.string().min(1).default('http://localhost:3000'),
     DATABASE_URL: z.string().url('DATABASE_URL must be a valid PostgreSQL connection URL'),
+    DIRECT_URL: z.string().url('DIRECT_URL must be a valid PostgreSQL connection URL').optional(),
     AUTH_PROVIDER: z.enum(['clerk', 'test']).default('clerk'),
     CLERK_SECRET_KEY: z.string().optional(),
     LLM_PROVIDER: z.enum(['gemini', 'mock']).default('gemini'),

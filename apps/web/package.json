@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "next dev -p 3000",
     "build": "next build",
+    "start": "next start",
     "typecheck": "tsc --noEmit",
     "lint": "next lint",
     "test": "echo 'Run test:e2e for Playwright E2E'",

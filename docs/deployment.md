@@ -11,7 +11,8 @@
 - `PORT=4000`
 - `TRUST_PROXY_HOPS=1` (match exact number of trusted reverse proxies in front of Express)
 - `CORS_ORIGIN=https://your-nexus-domain.vercel.app`
-- `DATABASE_URL=postgresql://...` (pooled connection string; never dev/test DB)
+- `DATABASE_URL=postgresql://...` (pooled connection string for Express runtime; never dev/test DB)
+- `DIRECT_URL=postgresql://...` (direct non-pooled PostgreSQL connection string for `prisma migrate deploy`)
 - `AUTH_PROVIDER=clerk` (note: `test` is hard-blocked outside `NODE_ENV=test`)
 - `CLERK_SECRET_KEY=sk_live_...`
 - `LLM_PROVIDER=gemini`
