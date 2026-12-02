@@ -5,8 +5,10 @@ import rateLimit from 'express-rate-limit';
 import { ApiErrorCode } from '@nexus/shared';
 import type { Env } from './config/env.js';
 import { getPrismaClient } from './config/db.js';
+import { createAuthProvider } from './domain/auth/authProvider.js';
 import { correlationIdMiddleware } from './middleware/correlationId.js';
 import { errorHandler } from './middleware/errorHandler.js';
+import { createV1Router } from './routes/v1.js';
 
 export function createApp(env: Env): express.Express {
   const app = express();
@@ -62,6 +64,9 @@ export function createApp(env: Env): express.Express {
       });
     }
   });
+
+  const authProvider = createAuthProvider(env);
+  app.use('/api/v1', createV1Router(authProvider));
 
   app.use((req, res) => {
     res.status(404).json({

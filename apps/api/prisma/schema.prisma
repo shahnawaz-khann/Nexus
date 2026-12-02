@@ -6,3 +6,231 @@ datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
 }
+
+enum OrgRole {
+  OWNER
+  ADMIN
+  MANAGER
+  MEMBER
+  VIEWER
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+  EXPIRED
+}
+
+enum ProjectStatus {
+  PLANNED
+  ACTIVE
+  AT_RISK
+  COMPLETED
+  ARCHIVED
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  IN_REVIEW
+  BLOCKED
+  DONE
+  CANCELLED
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum AuditStatus {
+  SUCCEEDED
+  FAILED
+  VERIFICATION_FAILED
+  DENIED
+}
+
+model UserProfile {
+  id          String   @id @default(uuid()) @db.Uuid
+  clerkUserId String   @unique
+  email       String   @unique
+  name        String
+  avatarUrl   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  ownedOrganizations Organization[]       @relation("OrgOwner")
+  memberships        OrganizationMember[]
+  sentInvitations    Invitation[]         @relation("InvitedBy")
+  ownedProjects      Project[]            @relation("ProjectOwner")
+  assignedTasks      Task[]               @relation("TaskAssignee")
+  createdTasks       Task[]               @relation("TaskCreator")
+  taskComments       TaskComment[]
+  auditLogs          AuditLog[]
+
+  @@map("user_profiles")
+}
+
+model Organization {
+  id         String    @id @default(uuid()) @db.Uuid
+  name       String
+  slug       String    @unique
+  ownerId    String    @db.Uuid
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  archivedAt DateTime?
+
+  owner       UserProfile          @relation("OrgOwner", fields: [ownerId], references: [id])
+  members     OrganizationMember[]
+  workspaces  Workspace[]
+  invitations Invitation[]
+  auditLogs   AuditLog[]
+
+  @@map("organizations")
+}
+
+model OrganizationMember {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  userId         String   @db.Uuid
+  role           OrgRole
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         UserProfile  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, userId])
+  @@index([userId])
+  @@map("organization_members")
+}
+
+model Workspace {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @db.Uuid
+  name           String
+  slug           String
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  archivedAt     DateTime?
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  projects     Project[]
+
+  @@unique([organizationId, slug])
+  @@unique([id, organizationId])
+  @@map("workspaces")
+}
+
+model Invitation {
+  id             String           @id @default(uuid()) @db.Uuid
+  organizationId String           @db.Uuid
+  email          String
+  role           OrgRole
+  tokenHash      String           @unique
+  status         InvitationStatus @default(PENDING)
+  expiresAt      DateTime
+  invitedById    String           @db.Uuid
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  invitedBy    UserProfile  @relation("InvitedBy", fields: [invitedById], references: [id])
+
+  @@index([organizationId, email])
+  @@map("invitations")
+}
+
+model Project {
+  id             String        @id @default(uuid()) @db.Uuid
+  organizationId String        @db.Uuid
+  workspaceId    String        @db.Uuid
+  name           String
+  description    String?
+  status         ProjectStatus @default(ACTIVE)
+  dueDate        DateTime?
+  ownerId        String        @db.Uuid
+  version        Int           @default(1)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  archivedAt     DateTime?
+
+  workspace Workspace   @relation(fields: [workspaceId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  owner     UserProfile @relation("ProjectOwner", fields: [ownerId], references: [id])
+  tasks     Task[]
+
+  @@unique([id, organizationId, workspaceId])
+  @@index([organizationId, workspaceId, status])
+  @@map("projects")
+}
+
+model Task {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @db.Uuid
+  workspaceId    String       @db.Uuid
+  projectId      String       @db.Uuid
+  title          String
+  description    String?
+  status         TaskStatus   @default(TODO)
+  priority       TaskPriority @default(MEDIUM)
+  dueDate        DateTime?
+  assigneeId     String?      @db.Uuid
+  creatorId      String       @db.Uuid
+  completedAt    DateTime?
+  version        Int          @default(1)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  archivedAt     DateTime?
+
+  project  Project       @relation(fields: [projectId, organizationId, workspaceId], references: [id, organizationId, workspaceId], onDelete: Cascade)
+  assignee UserProfile?  @relation("TaskAssignee", fields: [assigneeId], references: [id])
+  creator  UserProfile   @relation("TaskCreator", fields: [creatorId], references: [id])
+  comments TaskComment[]
+
+  @@unique([id, organizationId, workspaceId])
+  @@index([organizationId, workspaceId, status, priority, dueDate])
+  @@index([organizationId, workspaceId, assigneeId])
+  @@map("tasks")
+}
+
+model TaskComment {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  workspaceId    String   @db.Uuid
+  taskId         String   @db.Uuid
+  authorId       String   @db.Uuid
+  body           String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  task   Task        @relation(fields: [taskId, organizationId, workspaceId], references: [id, organizationId, workspaceId], onDelete: Cascade)
+  author UserProfile @relation(fields: [authorId], references: [id])
+
+  @@index([organizationId, workspaceId, taskId])
+  @@map("task_comments")
+}
+
+model AuditLog {
+  id             String      @id @default(uuid()) @db.Uuid
+  organizationId String      @db.Uuid
+  workspaceId    String?     @db.Uuid
+  actorId        String      @db.Uuid
+  action         String
+  resourceType   String
+  resourceId     String?
+  status         AuditStatus
+  summary        String
+  metadataJson   Json?
+  correlationId  String
+  createdAt      DateTime    @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  actor        UserProfile  @relation(fields: [actorId], references: [id])
+
+  @@index([organizationId, createdAt(sort: Desc)])
+  @@index([organizationId, workspaceId, createdAt(sort: Desc)])
+  @@map("audit_logs")
+}
