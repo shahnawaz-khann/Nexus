@@ -1,12 +1,19 @@
 import {
   acceptInvitationSchema,
+  ACTION_CATALOGUE_METADATA,
   ApiErrorCode,
+  approvalDecisionSchema,
+  ApprovalStatus,
+  clarifyWorkflowSchema,
   createInvitationSchema,
   createOrgSchema,
   createProjectSchema,
   createTaskCommentSchema,
   createTaskSchema,
   createWorkspaceSchema,
+  executeWorkflowSchema,
+  generateReportSchema,
+  interpretIntentSchema,
   listProjectsQuerySchema,
   listTasksQuerySchema,
   OrgRole,
@@ -18,9 +25,15 @@ import {
   updateTaskSchema,
   updateWorkspaceSchema,
 } from '@nexus/shared';
+import crypto from 'node:crypto';
 import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { listAuditLogs } from '../core/audit/auditService.js';
+import {
+  listUserNotifications,
+  markNotificationRead,
+} from '../core/notifications/notificationService.js';
 import { assertPermission } from '../core/permissions/permissionService.js';
 import type { AuthProvider } from '../domain/auth/authProvider.js';
 import {
@@ -43,6 +56,11 @@ import {
   updateProject,
 } from '../domain/projects/projectService.js';
 import {
+  createAndPersistReport,
+  exportReportCsv,
+  listReports,
+} from '../domain/reports/reportService.js';
+import {
   addTaskComment,
   archiveTask,
   createTask,
@@ -55,6 +73,21 @@ import {
   listWorkspaces,
   updateWorkspace,
 } from '../domain/workspaces/workspaceService.js';
+import { decideApproval, listApprovals } from '../engine/approvals/approvalService.js';
+import {
+  cancelExecution,
+  executeWorkflow,
+  getExecutionById,
+  listExecutions,
+  retryExecution,
+} from '../engine/execution/executionEngine.js';
+import type { LLMProvider } from '../engine/intent/llmProvider.js';
+import {
+  clarifyWorkflow,
+  createWorkflowFromIntent,
+  getWorkflowById,
+  listWorkflows,
+} from '../engine/workflows/workflowPlanner.js';
 import {
   createRequireAuth,
   requirePermission,
@@ -65,9 +98,15 @@ import { parseWithSchema } from '../middleware/validate.js';
 
 const uuidParamSchema = z.string().uuid('Invalid resource UUID');
 
-export function createV1Router(authProvider: AuthProvider): Router {
+export function createV1Router(authProvider: AuthProvider, llmProvider: LLMProvider): Router {
   const router = Router();
   const requireAuth = createRequireAuth(authProvider);
+  const intentLimiter = rateLimit({
+    windowMs: 60_000,
+    max: 30,
+    standardHeaders: true,
+    legacyHeaders: false,
+  });
 
   // ---------------------------------------------------------------------------
   // Authenticated Non-Tenant-Scoped Bootstrap Routes
@@ -439,6 +478,270 @@ export function createV1Router(authProvider: AuthProvider): Router {
       }
     },
   );
+
+  // ---------------------------------------------------------------------------
+  // Phase 3: Intent, Workflows, Execution, Approvals, Reports, Notifications
+  // ---------------------------------------------------------------------------
+  tenantRouter.get('/intent/capabilities', (_req, res) => {
+    res.json({
+      success: true,
+      data: Object.values(ACTION_CATALOGUE_METADATA),
+    });
+  });
+
+  tenantRouter.post('/intent/interpret', intentLimiter, async (req, res, next) => {
+    try {
+      const input = parseWithSchema(interpretIntentSchema, req.body);
+      const interpreted = await llmProvider.interpretCommand(input.command, req.correlationId);
+      const workflow = await createWorkflowFromIntent(
+        req.tenant!,
+        input.command,
+        interpreted.plan,
+        req.correlationId,
+      );
+      res.status(201).json({
+        success: true,
+        data: {
+          workflow,
+          meta: {
+            provider: interpreted.provider,
+            latencyMs: interpreted.latencyMs,
+          },
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  tenantRouter.get('/workflows', async (req, res, next) => {
+    try {
+      const query = parseWithSchema(paginationQuerySchema, req.query);
+      const { items, total } = await listWorkflows(req.tenant!, query.page, query.pageSize);
+      res.json({
+        success: true,
+        data: items,
+        meta: { page: query.page, pageSize: query.pageSize, total },
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  tenantRouter.get('/workflows/:id', async (req, res, next) => {
+    try {
+      const id = parseWithSchema(uuidParamSchema, req.params.id);
+      const workflow = await getWorkflowById(req.tenant!, id);
+      res.json({ success: true, data: workflow });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  tenantRouter.post('/workflows/:id/clarify', async (req, res, next) => {
+    try {
+      const id = parseWithSchema(uuidParamSchema, req.params.id);
+      const input = parseWithSchema(clarifyWorkflowSchema, req.body);
+      const workflow = await clarifyWorkflow(
+        req.tenant!,
+        id,
+        input.selections,
+        req.correlationId,
+      );
+      res.json({ success: true, data: workflow });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  tenantRouter.post('/workflows/:id/execute', async (req, res, next) => {
+    try {
+      const id = parseWithSchema(uuidParamSchema, req.params.id);
+      const input = parseWithSchema(executeWorkflowSchema, req.body ?? {});
+      const headerKey = req.header('idempotency-key')?.trim();
+      const idempotencyKey =
+        input.idempotencyKey ?? (headerKey && headerKey.length >= 8 ? headerKey : crypto.randomUUID());
+
+      const execution = await executeWorkflow(
+        req.tenant!,
+        id,
+        idempotencyKey,
+        req.correlationId,
+      );
+      res.status(200).json({ success: true, data: execution });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  tenantRouter.get('/executions', async (req, res, next) => {
+    try {
+      const query = parseWithSchema(paginationQuerySchema, req.query);
+      const { items, total } = await listExecutions(req.tenant!, query.page, query.pageSize);
+      res.json({
+        success: true,
+        data: items,
+        meta: { page: query.page, pageSize: query.pageSize, total },
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  tenantRouter.get('/executions/:id', async (req, res, next) => {
+    try {
+      const id = parseWithSchema(uuidParamSchema, req.params.id);
+      const execution = await getExecutionById(req.tenant!, id);
+      res.json({ success: true, data: execution });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  tenantRouter.post('/executions/:id/retry', async (req, res, next) => {
+    try {
+      const id = parseWithSchema(uuidParamSchema, req.params.id);
+      const execution = await retryExecution(req.tenant!, id, req.correlationId);
+      res.json({ success: true, data: execution });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  tenantRouter.post('/executions/:id/cancel', async (req, res, next) => {
+    try {
+      const id = parseWithSchema(uuidParamSchema, req.params.id);
+      const execution = await cancelExecution(req.tenant!, id, req.correlationId);
+      res.json({ success: true, data: execution });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  tenantRouter.get('/approvals', async (req, res, next) => {
+    try {
+      const statusParam = typeof req.query.status === 'string' ? req.query.status : undefined;
+      const status = statusParam
+        ? parseWithSchema(
+            z.enum([ApprovalStatus.PENDING, ApprovalStatus.APPROVED, ApprovalStatus.REJECTED]),
+            statusParam,
+          )
+        : undefined;
+      const approvals = await listApprovals(req.tenant!, status);
+      res.json({ success: true, data: approvals });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  tenantRouter.post(
+    '/approvals/:id/approve',
+    requirePermission(Permission.WORKFLOW_APPROVE),
+    async (req, res, next) => {
+      try {
+        const id = parseWithSchema(uuidParamSchema, req.params.id);
+        const input = parseWithSchema(approvalDecisionSchema, req.body ?? {});
+        const approval = await decideApproval(
+          req.tenant!,
+          id,
+          'APPROVED',
+          input.reason,
+          req.correlationId,
+        );
+        res.json({ success: true, data: approval });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  tenantRouter.post(
+    '/approvals/:id/reject',
+    requirePermission(Permission.WORKFLOW_APPROVE),
+    async (req, res, next) => {
+      try {
+        const id = parseWithSchema(uuidParamSchema, req.params.id);
+        const input = parseWithSchema(approvalDecisionSchema, req.body ?? {});
+        const approval = await decideApproval(
+          req.tenant!,
+          id,
+          'REJECTED',
+          input.reason,
+          req.correlationId,
+        );
+        res.json({ success: true, data: approval });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  tenantRouter.get(
+    '/reports',
+    requirePermission(Permission.REPORT_GENERATE),
+    async (req, res, next) => {
+      try {
+        const query = parseWithSchema(paginationQuerySchema, req.query);
+        const { items, total } = await listReports(req.tenant!, query.page, query.pageSize);
+        res.json({
+          success: true,
+          data: items,
+          meta: { page: query.page, pageSize: query.pageSize, total },
+        });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  tenantRouter.post(
+    '/reports/generate',
+    requirePermission(Permission.REPORT_GENERATE),
+    async (req, res, next) => {
+      try {
+        const input = parseWithSchema(generateReportSchema, req.body);
+        const report = await createAndPersistReport(req.tenant!, input, req.correlationId);
+        res.status(201).json({ success: true, data: report });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  tenantRouter.get(
+    '/reports/:id/export',
+    requirePermission(Permission.REPORT_GENERATE),
+    async (req, res, next) => {
+      try {
+        const id = parseWithSchema(uuidParamSchema, req.params.id);
+        const { filename, csv } = await exportReportCsv(req.tenant!, id);
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+        res.status(200).send(csv);
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  tenantRouter.get('/notifications', async (req, res, next) => {
+    try {
+      const items = await listUserNotifications(req.tenant!.organizationId, req.tenant!.userId);
+      res.json({ success: true, data: items });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  tenantRouter.patch('/notifications/:id/read', async (req, res, next) => {
+    try {
+      const id = parseWithSchema(uuidParamSchema, req.params.id);
+      await markNotificationRead(req.tenant!.organizationId, req.tenant!.userId, id);
+      res.json({ success: true, data: { id, read: true } });
+    } catch (err) {
+      next(err);
+    }
+  });
 
   router.use(tenantRouter);
   return router;

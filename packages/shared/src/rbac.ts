@@ -18,6 +18,8 @@ export const Permission = {
   TASK_ASSIGN: 'task:assign',
   TASK_DELETE: 'task:delete',
   AUDIT_READ: 'audit:read',
+  WORKFLOW_APPROVE: 'workflow:approve',
+  REPORT_GENERATE: 'report:generate',
 } as const;
 export type Permission = (typeof Permission)[keyof typeof Permission];
 
@@ -55,6 +57,8 @@ export const ROLE_PERMISSIONS: Record<OrgRole, ReadonlySet<Permission>> = {
     Permission.TASK_ASSIGN,
     Permission.TASK_DELETE,
     Permission.AUDIT_READ,
+    Permission.WORKFLOW_APPROVE,
+    Permission.REPORT_GENERATE,
   ]),
   [OrgRole.MEMBER]: new Set([
     Permission.ORG_READ,
@@ -65,12 +69,14 @@ export const ROLE_PERMISSIONS: Record<OrgRole, ReadonlySet<Permission>> = {
     Permission.TASK_READ,
     Permission.TASK_CREATE,
     Permission.TASK_UPDATE,
+    Permission.REPORT_GENERATE,
   ]),
   [OrgRole.VIEWER]: new Set([
     Permission.ORG_READ,
     Permission.MEMBER_READ,
     Permission.PROJECT_READ,
     Permission.TASK_READ,
+    Permission.REPORT_GENERATE,
   ]),
 };
 

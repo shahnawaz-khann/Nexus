@@ -2,6 +2,7 @@ import 'dotenv/config';
 import { loadEnv } from './config/env.js';
 import { logger } from './config/logger.js';
 import { disconnectPrisma } from './config/db.js';
+import { reclaimStaleExecutions } from './engine/recovery/recoveryService.js';
 import { createApp } from './app.js';
 
 const env = loadEnv();
@@ -9,7 +10,19 @@ const app = createApp(env);
 
 const server = app.listen(env.PORT, () => {
   logger.info({ port: env.PORT, env: env.NODE_ENV }, 'NEXUS API server listening');
+  void reclaimStaleExecutions().then((count) => {
+    if (count > 0) {
+      logger.warn({ reclaimedCount: count }, 'Reclaimed stale workflow executions on boot');
+    }
+  });
 });
+
+const reaperInterval = setInterval(() => {
+  void reclaimStaleExecutions().catch((err) => {
+    logger.error({ err }, 'Stale execution reaper failed');
+  });
+}, 60_000);
+reaperInterval.unref();
 
 async function shutdown(signal: string): Promise<void> {
   logger.info({ signal }, 'Graceful shutdown initiated');

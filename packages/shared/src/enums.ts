@@ -116,3 +116,25 @@ export const ApiErrorCode = {
   INTERNAL_ERROR: 'INTERNAL_ERROR',
 } as const;
 export type ApiErrorCode = (typeof ApiErrorCode)[keyof typeof ApiErrorCode];
+
+export const ReportType = {
+  OVERDUE_TASKS: 'OVERDUE_TASKS',
+  PROJECT_STATUS: 'PROJECT_STATUS',
+  TASK_SUMMARY: 'TASK_SUMMARY',
+  OPERATIONAL_ACTIVITY: 'OPERATIONAL_ACTIVITY',
+} as const;
+export type ReportType = (typeof ReportType)[keyof typeof ReportType];
+
+export const ActionName = {
+  TASK_LIST: 'task.list',
+  TASK_GET: 'task.get',
+  TASK_CREATE: 'task.create',
+  TASK_UPDATE: 'task.update',
+  TASK_ASSIGN: 'task.assign',
+  TASK_COMPLETE: 'task.complete',
+  PROJECT_LIST: 'project.list',
+  PROJECT_GET: 'project.get',
+  PROJECT_UPDATE: 'project.update',
+  REPORT_GENERATE: 'report.generate',
+} as const;
+export type ActionName = (typeof ActionName)[keyof typeof ActionName];

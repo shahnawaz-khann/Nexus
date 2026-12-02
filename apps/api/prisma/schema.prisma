@@ -53,6 +53,65 @@ enum AuditStatus {
   DENIED
 }
 
+enum WorkflowStatus {
+  DRAFT
+  CLARIFICATION_REQUIRED
+  VALIDATING
+  AWAITING_APPROVAL
+  READY
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+  PARTIALLY_COMPLETED
+}
+
+enum ExecutionStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+  PARTIALLY_COMPLETED
+}
+
+enum ActionStatus {
+  PENDING
+  VALIDATING
+  AWAITING_APPROVAL
+  RUNNING
+  SUCCEEDED
+  FAILED
+  SKIPPED
+}
+
+enum VerificationStatus {
+  PENDING
+  VERIFIED
+  VERIFICATION_FAILED
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum RiskLevel {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum ReportType {
+  OVERDUE_TASKS
+  PROJECT_STATUS
+  TASK_SUMMARY
+  OPERATIONAL_ACTIVITY
+}
+
 model UserProfile {
   id          String   @id @default(uuid()) @db.Uuid
   clerkUserId String   @unique
@@ -70,6 +129,12 @@ model UserProfile {
   createdTasks       Task[]               @relation("TaskCreator")
   taskComments       TaskComment[]
   auditLogs          AuditLog[]
+  workflows          Workflow[]
+  workflowExecutions WorkflowExecution[]
+  requestedApprovals Approval[]           @relation("ApprovalRequester")
+  decidedApprovals   Approval[]           @relation("ApprovalDecider")
+  reports            Report[]
+  notifications      Notification[]
 
   @@map("user_profiles")
 }
@@ -88,6 +153,8 @@ model Organization {
   workspaces  Workspace[]
   invitations Invitation[]
   auditLogs   AuditLog[]
+  workflows   Workflow[]
+  reports     Report[]
 
   @@map("organizations")
 }
@@ -119,6 +186,8 @@ model Workspace {
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   projects     Project[]
+  workflows    Workflow[]
+  reports      Report[]
 
   @@unique([organizationId, slug])
   @@unique([id, organizationId])
@@ -233,4 +302,161 @@ model AuditLog {
   @@index([organizationId, createdAt(sort: Desc)])
   @@index([organizationId, workspaceId, createdAt(sort: Desc)])
   @@map("audit_logs")
+}
+
+model Workflow {
+  id                       String         @id @default(uuid()) @db.Uuid
+  organizationId           String         @db.Uuid
+  workspaceId              String         @db.Uuid
+  createdById              String         @db.Uuid
+  rawCommand               String
+  intentSummary            String
+  planHash                 String
+  status                   WorkflowStatus @default(DRAFT)
+  clarificationPrompt      String?
+  clarificationOptionsJson Json?
+  rawPlanJson              Json?
+  createdAt                DateTime       @default(now())
+  updatedAt                DateTime       @updatedAt
+
+  organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace    Workspace           @relation(fields: [workspaceId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  createdBy    UserProfile         @relation(fields: [createdById], references: [id])
+  steps        WorkflowStep[]
+  executions   WorkflowExecution[]
+  approvals    Approval[]
+
+  @@unique([id, organizationId, workspaceId])
+  @@index([organizationId, workspaceId, createdAt(sort: Desc)])
+  @@map("workflows")
+}
+
+model WorkflowStep {
+  id                String    @id @default(uuid()) @db.Uuid
+  workflowId        String    @db.Uuid
+  stepOrder         Int
+  actionName        String
+  rationale         String
+  inputParamsJson   Json
+  targetIdsJson     Json
+  targetVersionJson Json
+  requiredPermission String
+  riskLevel         RiskLevel
+  requiresApproval  Boolean   @default(false)
+
+  workflow         Workflow          @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  executionActions ExecutionAction[]
+
+  @@unique([workflowId, stepOrder])
+  @@map("workflow_steps")
+}
+
+model WorkflowExecution {
+  id             String          @id @default(uuid()) @db.Uuid
+  workflowId     String          @db.Uuid
+  organizationId String          @db.Uuid
+  workspaceId    String          @db.Uuid
+  triggeredById  String          @db.Uuid
+  idempotencyKey String          @unique
+  status         ExecutionStatus @default(QUEUED)
+  leaseToken     String
+  heartbeatAt    DateTime        @default(now())
+  isRetryable    Boolean         @default(false)
+  errorSummary   String?
+  startedAt      DateTime        @default(now())
+  completedAt    DateTime?
+
+  workflow    Workflow          @relation(fields: [workflowId, organizationId, workspaceId], references: [id, organizationId, workspaceId], onDelete: Cascade)
+  triggeredBy UserProfile       @relation(fields: [triggeredById], references: [id])
+  actions     ExecutionAction[]
+
+  @@index([organizationId, workspaceId, startedAt(sort: Desc)])
+  @@index([status, heartbeatAt])
+  @@map("workflow_executions")
+}
+
+model ExecutionAction {
+  id                 String             @id @default(uuid()) @db.Uuid
+  executionId        String             @db.Uuid
+  workflowStepId     String             @db.Uuid
+  stepOrder          Int
+  actionName         String
+  status             ActionStatus       @default(PENDING)
+  inputJson          Json
+  outputJson         Json?
+  verificationStatus VerificationStatus @default(PENDING)
+  verificationDetail String?
+  attemptCount       Int                @default(0)
+  isRetryable        Boolean            @default(false)
+  errorCode          String?
+  errorMessage       String?
+  startedAt          DateTime?
+  completedAt        DateTime?
+
+  execution    WorkflowExecution @relation(fields: [executionId], references: [id], onDelete: Cascade)
+  workflowStep WorkflowStep      @relation(fields: [workflowStepId], references: [id], onDelete: Cascade)
+
+  @@unique([executionId, workflowStepId])
+  @@index([executionId, stepOrder])
+  @@map("execution_actions")
+}
+
+model Approval {
+  id             String         @id @default(uuid()) @db.Uuid
+  organizationId String         @db.Uuid
+  workspaceId    String         @db.Uuid
+  workflowId     String         @db.Uuid
+  planHash       String
+  requestedById  String         @db.Uuid
+  decidedById    String?        @db.Uuid
+  status         ApprovalStatus @default(PENDING)
+  reason         String?
+  decidedAt      DateTime?
+  createdAt      DateTime       @default(now())
+
+  workflow    Workflow    @relation(fields: [workflowId, organizationId, workspaceId], references: [id, organizationId, workspaceId], onDelete: Cascade)
+  requestedBy UserProfile @relation("ApprovalRequester", fields: [requestedById], references: [id])
+  decidedBy   UserProfile? @relation("ApprovalDecider", fields: [decidedById], references: [id])
+
+  @@index([organizationId, workspaceId, status])
+  @@index([workflowId, planHash])
+  @@map("approvals")
+}
+
+model Report {
+  id             String     @id @default(uuid()) @db.Uuid
+  organizationId String     @db.Uuid
+  workspaceId    String     @db.Uuid
+  createdById    String     @db.Uuid
+  type           ReportType
+  title          String
+  filtersJson    Json
+  dataJson       Json
+  createdAt      DateTime   @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  workspace    Workspace    @relation(fields: [workspaceId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  createdBy    UserProfile  @relation(fields: [createdById], references: [id])
+
+  @@index([organizationId, workspaceId, createdAt(sort: Desc)])
+  @@map("reports")
+}
+
+model Notification {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @db.Uuid
+  workspaceId    String?   @db.Uuid
+  userId         String    @db.Uuid
+  type           String
+  title          String
+  message        String
+  readAt         DateTime?
+  resourceType   String?
+  resourceId     String?
+  createdAt      DateTime  @default(now())
+
+  user UserProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, organizationId, readAt, createdAt(sort: Desc)])
+  @@map("notifications")
 }

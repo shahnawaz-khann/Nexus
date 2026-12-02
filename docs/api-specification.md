@@ -18,9 +18,7 @@
 - Members & Invitations: `GET /members`, `POST /invitations`, `PATCH /members/:id/role`
 - Projects & Tasks: `GET/POST /projects`, `GET/PATCH/DELETE /projects/:id`, `GET/POST /tasks`, `GET/PATCH/DELETE /tasks/:id`, `POST /tasks/:id/comments`
 - Audit Logs: `GET /audit-logs` (append-only, read-only)
-
-### Planned for Phase 3 (Engine & Reporting)
-- Intent & Workflows: `GET /intent/capabilities`, `POST /intent/interpret`, `POST /workflows/:id/clarify`, `GET /workflows`, `GET /workflows/:id`, `POST /workflows/:id/cancel`
+- Intent & Workflows: `GET /intent/capabilities`, `POST /intent/interpret`, `POST /workflows/:id/clarify`, `GET /workflows`, `GET /workflows/:id`
 - Execution: `POST /workflows/:id/execute` (`Idempotency-Key`), `POST /executions/:id/retry`, `POST /executions/:id/cancel`, `GET /executions/:id`, `GET /executions`
 - Approvals: `GET /approvals`, `POST /approvals/:id/approve`, `POST /approvals/:id/reject`
 - Reports: `GET /reports`, `POST /reports/generate`, `GET /reports/:id/export?format=csv`
