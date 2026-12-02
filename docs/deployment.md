@@ -2,7 +2,7 @@
 
 ## 1. Hosting Evaluation & Production Architecture
 - **Frontend (`apps/web`) — Vercel (Hobby/Pro):** Native Next.js App Router support, automatic HTTPS, edge CDN, and preview deployments. Security headers configured in `next.config.ts`.
-- **Backend (`apps/api`) — Render / Railway / Fly.io (Managed Node.js 22+):** Persistent container supporting graceful `SIGTERM` drain (`10s`), `requestTimeout = 35s`, and in-process workflow execution. Configure `TRUST_PROXY_HOPS=1` (1 reverse proxy hop) so `express-rate-limit` uses the verified client IP without allowing `X-Forwarded-For` spoofing.
+- **Backend (`apps/api`) — Render / Railway / Fly.io (Managed Node.js 22+):** Persistent container supporting graceful `SIGTERM` drain (`10s`), `requestTimeout = 35s`, and in-process workflow execution. Configure `TRUST_PROXY_HOPS` to match your exact hosting topology (e.g., `1` for a single reverse proxy hop, `0` if directly exposed, or `2` if behind Cloudflare + platform proxy) so `express-rate-limit` uses the verified client IP without allowing `X-Forwarded-For` spoofing.
 - **Database — Neon / Supabase (Managed PostgreSQL 16):** Free-tier/low-cost managed Postgres with TLS, automated snapshots, and connection pooling. Use a dedicated production database (never dev/test).
 
 ## 2. Required Production Environment Variables
