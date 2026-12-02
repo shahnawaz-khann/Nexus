@@ -4,6 +4,7 @@ const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+    TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(1),
     CORS_ORIGIN: z.string().min(1).default('http://localhost:3000'),
     DATABASE_URL: z.string().url('DATABASE_URL must be a valid PostgreSQL connection URL'),
     AUTH_PROVIDER: z.enum(['clerk', 'test']).default('clerk'),

@@ -1,14 +1,15 @@
 # NEXUS — Deployment, Operations & Troubleshooting Guide
 
-## 1. Production Architecture
-- **Frontend (`apps/web`):** Vercel (Next.js App Router, security headers in `next.config.ts`).
-- **Backend (`apps/api`):** Managed Node.js 22+ container (Render / Railway / Fly.io), behind reverse proxy (`trust proxy = 1`, `requestTimeout = 35s`, `SIGTERM` 10s drain).
-- **Database:** Managed PostgreSQL 16 (Neon / Supabase) with connection pooling and daily automated snapshots.
+## 1. Hosting Evaluation & Production Architecture
+- **Frontend (`apps/web`) — Vercel (Hobby/Pro):** Native Next.js App Router support, automatic HTTPS, edge CDN, and preview deployments. Security headers configured in `next.config.ts`.
+- **Backend (`apps/api`) — Render / Railway / Fly.io (Managed Node.js 22+):** Persistent container supporting graceful `SIGTERM` drain (`10s`), `requestTimeout = 35s`, and in-process workflow execution. Configure `TRUST_PROXY_HOPS=1` (1 reverse proxy hop) so `express-rate-limit` uses the verified client IP without allowing `X-Forwarded-For` spoofing.
+- **Database — Neon / Supabase (Managed PostgreSQL 16):** Free-tier/low-cost managed Postgres with TLS, automated snapshots, and connection pooling. Use a dedicated production database (never dev/test).
 
 ## 2. Required Production Environment Variables
 ### Backend (`apps/api`)
 - `NODE_ENV=production`
 - `PORT=4000`
+- `TRUST_PROXY_HOPS=1` (match exact number of trusted reverse proxies in front of Express)
 - `CORS_ORIGIN=https://your-nexus-domain.vercel.app`
 - `DATABASE_URL=postgresql://...` (pooled connection string; never dev/test DB)
 - `AUTH_PROVIDER=clerk` (note: `test` is hard-blocked outside `NODE_ENV=test`)

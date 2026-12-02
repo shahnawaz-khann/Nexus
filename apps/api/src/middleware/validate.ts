@@ -3,7 +3,7 @@ import type { z } from 'zod';
 import { AppError } from './errorHandler.js';
 
 export function parseWithSchema<TOutput>(
-  schema: z.ZodType<TOutput, z.ZodTypeDef, unknown>,
+  schema: z.ZodType<TOutput>,
   input: unknown,
 ): TOutput {
   const result = schema.safeParse(input);
