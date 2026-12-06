@@ -5,7 +5,7 @@ services:
     plan: free
     rootDir: .
     buildCommand: pnpm install --frozen-lockfile && pnpm --filter @nexus/shared build && pnpm --filter @nexus/api prisma:generate && pnpm --filter @nexus/api build
-    startCommand: pnpm --filter @nexus/api start
+    startCommand: pnpm --filter @nexus/api prisma:migrate && pnpm --filter @nexus/api start
     healthCheckPath: /api/v1/health
     envVars:
       - key: NODE_ENV
