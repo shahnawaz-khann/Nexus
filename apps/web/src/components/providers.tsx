@@ -8,6 +8,7 @@ import {
   isTestAuthEnabled,
   TestAuthSessionProvider,
 } from '../lib/auth-context';
+import { getClerkProxyUrl } from '../lib/env';
 import { TenantProvider } from '../lib/tenant-context';
 
 export function Providers({ children }: { children: React.ReactNode }) {
@@ -35,8 +36,10 @@ export function Providers({ children }: { children: React.ReactNode }) {
     return <TestAuthSessionProvider>{inner}</TestAuthSessionProvider>;
   }
 
+  const clerkProxyUrl = getClerkProxyUrl();
+
   return (
-    <ClerkProvider>
+    <ClerkProvider proxyUrl={clerkProxyUrl}>
       <ClerkAuthSessionProvider>{inner}</ClerkAuthSessionProvider>
     </ClerkProvider>
   );
