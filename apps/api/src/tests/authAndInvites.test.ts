@@ -1,4 +1,4 @@
-import { OrgRole } from '@nexus/shared';
+import { ApiErrorCode, OrgRole } from '@nexus/shared';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.js';
@@ -6,6 +6,7 @@ import { disconnectPrisma, getPrismaClient } from '../config/db.js';
 import { loadEnv } from '../config/env.js';
 import type { AuthProvider } from '../domain/auth/authProvider.js';
 import { resolveAndSyncUserProfile } from '../domain/auth/userProfileService.js';
+import { AppError } from '../middleware/errorHandler.js';
 
 const testDbUrl =
   process.env.TEST_DATABASE_URL ??
@@ -132,5 +133,220 @@ describe('Clerk Profile Sync & Invitation Email Verification', () => {
       .send({ token: inviteToken });
     expect(validRes.status).toBe(200);
     expect(validRes.body.data.role).toBe(OrgRole.MEMBER);
+  });
+
+  it('creates a new profile for a new Clerk user and returns the same profile on repeat sign-in', async () => {
+    const first = await request(app)
+      .get('/api/v1/me')
+      .set('Authorization', 'Bearer test:c_new_user_1:new.user@acme.com:New User');
+    expect(first.status).toBe(200);
+    expect(first.body.data.clerkUserId).toBe('c_new_user_1');
+    expect(first.body.data.email).toBe('new.user@acme.com');
+
+    const second = await request(app)
+      .get('/api/v1/me')
+      .set('Authorization', 'Bearer test:c_new_user_1:new.user@acme.com:New User');
+    expect(second.status).toBe(200);
+    expect(second.body.data.id).toBe(first.body.data.id);
+  });
+
+  it('rejects with 409 CONFLICT when email is already associated with a different Clerk profile without overwriting it', async () => {
+    const original = await request(app)
+      .get('/api/v1/me')
+      .set('Authorization', 'Bearer test:c_original_1:shared@acme.com:Original Owner');
+    expect(original.status).toBe(200);
+    const originalId = original.body.data.id as string;
+
+    // A different Clerk user with the same email (mixed case) tries /api/v1/me, /api/v1/orgs, POST /api/v1/orgs
+    const meConflict = await request(app)
+      .get('/api/v1/me')
+      .set('Authorization', 'Bearer test:c_imposter_2:Shared@ACME.com:Other User');
+    expect(meConflict.status).toBe(409);
+    expect(meConflict.body.error.code).toBe('CONFLICT');
+
+    const orgsConflict = await request(app)
+      .get('/api/v1/orgs')
+      .set('Authorization', 'Bearer test:c_imposter_2:shared@acme.com:Other User');
+    expect(orgsConflict.status).toBe(409);
+    expect(orgsConflict.body.error.code).toBe('CONFLICT');
+
+    const createOrgConflict = await request(app)
+      .post('/api/v1/orgs')
+      .set('Authorization', 'Bearer test:c_imposter_2:shared@acme.com:Other User')
+      .send({ name: 'Hijack Org', slug: 'hijack-org' });
+    expect(createOrgConflict.status).toBe(409);
+    expect(createOrgConflict.body.error.code).toBe('CONFLICT');
+
+    // Original profile must remain untouched
+    const persisted = await prisma.userProfile.findUniqueOrThrow({
+      where: { id: originalId },
+    });
+    expect(persisted.clerkUserId).toBe('c_original_1');
+    expect(persisted.name).toBe('Original Owner');
+  });
+
+  it('allows an existing Clerk user to change their email to an unused email, and rejects colliding email', async () => {
+    const aliceInitial = await request(app)
+      .get('/api/v1/me')
+      .set('Authorization', 'Bearer test:c_alice_email:alice.old@acme.com:Alice');
+    expect(aliceInitial.status).toBe(200);
+    const aliceId = aliceInitial.body.data.id as string;
+
+    const bobInitial = await request(app)
+      .get('/api/v1/me')
+      .set('Authorization', 'Bearer test:c_bob_email:bob@acme.com:Bob');
+    expect(bobInitial.status).toBe(200);
+
+    // Alice changes to a new unused email -> succeeds, keeps same UserProfile.id
+    const aliceUpdated = await request(app)
+      .get('/api/v1/me')
+      .set('Authorization', 'Bearer test:c_alice_email:alice.new@acme.com:Alice');
+    expect(aliceUpdated.status).toBe(200);
+    expect(aliceUpdated.body.data.id).toBe(aliceId);
+    expect(aliceUpdated.body.data.email).toBe('alice.new@acme.com');
+
+    // Alice tries to change to Bob's email -> 409 CONFLICT, Bob's profile untouched
+    const aliceCollision = await request(app)
+      .get('/api/v1/me')
+      .set('Authorization', 'Bearer test:c_alice_email:bob@acme.com:Alice');
+    expect(aliceCollision.status).toBe(409);
+    expect(aliceCollision.body.error.code).toBe('CONFLICT');
+
+    const bobPersisted = await prisma.userProfile.findUniqueOrThrow({
+      where: { clerkUserId: 'c_bob_email' },
+    });
+    expect(bobPersisted.email).toBe('bob@acme.com');
+  });
+
+  it('handles repeated concurrent requests for a new Clerk user idempotently', async () => {
+    const fetchRemoteProfile = vi.fn(async (clerkUserId: string) => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return {
+        clerkUserId,
+        email: 'concurrent@acme.com',
+        emailVerified: true,
+        name: 'Concurrent User',
+      };
+    });
+
+    const mockProvider: AuthProvider = {
+      verifyBearerToken: async () => ({ clerkUserId: 'user_concurrent_1' }),
+      fetchRemoteProfile,
+    };
+
+    const profiles = await Promise.all(
+      Array.from({ length: 6 }, () =>
+        resolveAndSyncUserProfile({ clerkUserId: 'user_concurrent_1' }, mockProvider),
+      ),
+    );
+
+    const uniqueIds = new Set(profiles.map((p) => p.id));
+    expect(uniqueIds.size).toBe(1);
+    expect(fetchRemoteProfile).toHaveBeenCalledTimes(1);
+
+    // Also verify concurrent HTTP requests (/me and /orgs) for a brand-new user
+    const [meRes, orgsRes] = await Promise.all([
+      request(app)
+        .get('/api/v1/me')
+        .set('Authorization', 'Bearer test:c_concurrent_http:http.concurrent@acme.com:Http User'),
+      request(app)
+        .get('/api/v1/orgs')
+        .set('Authorization', 'Bearer test:c_concurrent_http:http.concurrent@acme.com:Http User'),
+    ]);
+
+    expect(meRes.status).toBe(200);
+    expect(orgsRes.status).toBe(200);
+  });
+
+  it('enforces single winner and 409 CONFLICT when two different Clerk IDs concurrently claim the same email on create or update', async () => {
+    const inlineProvider: AuthProvider = {
+      verifyBearerToken: async () => ({ clerkUserId: 'unused' }),
+    };
+
+    type Outcome =
+      | { ok: true; clerkUserId: string; id: string }
+      | { ok: false; clerkUserId: string; error: unknown };
+
+    const runSync = (
+      clerkUserId: string,
+      email: string,
+      name: string,
+    ): Promise<Outcome> =>
+      resolveAndSyncUserProfile(
+        { clerkUserId, email, emailVerified: true, name },
+        inlineProvider,
+      ).then(
+        (profile) => ({ ok: true as const, clerkUserId, id: profile.id }),
+        (error) => ({ ok: false as const, clerkUserId, error }),
+      );
+
+    // 1. Concurrent creation by two different Clerk IDs with the exact same normalized email
+    const createOutcomes = await Promise.all([
+      runSync('user_race_create_a', 'race.create@acme.com', 'Race A'),
+      runSync('user_race_create_b', 'race.create@acme.com', 'Race B'),
+    ]);
+
+    const createWinners = createOutcomes.filter(
+      (o): o is Extract<Outcome, { ok: true }> => o.ok,
+    );
+    const createLosers = createOutcomes.filter(
+      (o): o is Extract<Outcome, { ok: false }> => !o.ok,
+    );
+
+    expect(createWinners).toHaveLength(1);
+    expect(createLosers).toHaveLength(1);
+    expect(createLosers[0]?.error).toBeInstanceOf(AppError);
+    expect((createLosers[0]?.error as AppError).statusCode).toBe(409);
+    expect((createLosers[0]?.error as AppError).code).toBe(ApiErrorCode.CONFLICT);
+
+    const createPersisted = await prisma.userProfile.findMany({
+      where: { email: 'race.create@acme.com' },
+    });
+    expect(createPersisted).toHaveLength(1);
+    expect(createPersisted[0]?.clerkUserId).toBe(createWinners[0]?.clerkUserId);
+
+    // 2. Concurrent email updates by two existing Clerk identities attempting to claim the same email
+    await resolveAndSyncUserProfile(
+      {
+        clerkUserId: 'user_race_upd_a',
+        email: 'upd.a@acme.com',
+        emailVerified: true,
+        name: 'Update A',
+      },
+      inlineProvider,
+    );
+    await resolveAndSyncUserProfile(
+      {
+        clerkUserId: 'user_race_upd_b',
+        email: 'upd.b@acme.com',
+        emailVerified: true,
+        name: 'Update B',
+      },
+      inlineProvider,
+    );
+
+    const updateOutcomes = await Promise.all([
+      runSync('user_race_upd_a', 'claimed.target@acme.com', 'Update A'),
+      runSync('user_race_upd_b', 'claimed.target@acme.com', 'Update B'),
+    ]);
+
+    const updateWinners = updateOutcomes.filter(
+      (o): o is Extract<Outcome, { ok: true }> => o.ok,
+    );
+    const updateLosers = updateOutcomes.filter(
+      (o): o is Extract<Outcome, { ok: false }> => !o.ok,
+    );
+
+    expect(updateWinners).toHaveLength(1);
+    expect(updateLosers).toHaveLength(1);
+    expect(updateLosers[0]?.error).toBeInstanceOf(AppError);
+    expect((updateLosers[0]?.error as AppError).statusCode).toBe(409);
+    expect((updateLosers[0]?.error as AppError).code).toBe(ApiErrorCode.CONFLICT);
+
+    const updatePersisted = await prisma.userProfile.findMany({
+      where: { email: 'claimed.target@acme.com' },
+    });
+    expect(updatePersisted).toHaveLength(1);
+    expect(updatePersisted[0]?.clerkUserId).toBe(updateWinners[0]?.clerkUserId);
   });
 });
