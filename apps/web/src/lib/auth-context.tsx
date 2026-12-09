@@ -8,6 +8,7 @@ const TEST_TOKEN_STORAGE_KEY = 'nexus_test_auth_token';
 export interface AuthContextValue {
   isLoaded: boolean;
   isSignedIn: boolean;
+  userId: string | null;
   isTestMode: boolean;
   getToken: () => Promise<string | null>;
   signInTestUser: (token: string) => void;
@@ -21,6 +22,14 @@ export function isTestAuthEnabled(): boolean {
     process.env.NODE_ENV !== 'production' &&
     process.env.NEXT_PUBLIC_AUTH_PROVIDER === 'test'
   );
+}
+
+function extractTestUserId(token: string | null): string | null {
+  if (!token || !token.startsWith('test:')) {
+    return null;
+  }
+  const parts = token.split(':');
+  return parts[1] && parts[1].trim().length > 0 ? parts[1].trim() : null;
 }
 
 export function TestAuthSessionProvider({ children }: { children: React.ReactNode }) {
@@ -52,6 +61,7 @@ export function TestAuthSessionProvider({ children }: { children: React.ReactNod
       value={{
         isLoaded,
         isSignedIn: Boolean(token),
+        userId: extractTestUserId(token),
         isTestMode: true,
         getToken,
         signInTestUser,
@@ -64,7 +74,7 @@ export function TestAuthSessionProvider({ children }: { children: React.ReactNod
 }
 
 export function ClerkAuthSessionProvider({ children }: { children: React.ReactNode }) {
-  const { isLoaded, isSignedIn, getToken, signOut } = useAuth();
+  const { isLoaded, isSignedIn, userId, getToken, signOut } = useAuth();
 
   const handleGetToken = useCallback(async () => {
     return getToken();
@@ -79,6 +89,7 @@ export function ClerkAuthSessionProvider({ children }: { children: React.ReactNo
       value={{
         isLoaded,
         isSignedIn: Boolean(isSignedIn),
+        userId: userId ?? null,
         isTestMode: false,
         getToken: handleGetToken,
         signInTestUser: () => {},

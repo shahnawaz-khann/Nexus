@@ -159,4 +159,188 @@ test.describe('NEXUS End-to-End Platform Journeys', () => {
     await expect(page.getByText('No projects found')).toBeVisible();
     await expect(page.getByText('Confidential Beta Project')).not.toBeVisible();
   });
+
+  test('auth routing: existing user skips landing/sign-in/onboarding, preserves reload, and signs out cleanly', async ({
+    page,
+    request,
+  }) => {
+    const suf = `${Date.now()}-auth`;
+    const userId = `auth_user_${suf}`;
+    const email = `auth_${suf}@nexus.test`;
+    const token = `Bearer test:${userId}:${email}:Auth User`;
+
+    // Seed an organization for this existing user
+    const orgRes = await request.post('http://localhost:4001/api/v1/orgs', {
+      headers: { Authorization: token },
+      data: { name: 'Auth Corp', slug: `auth-corp-${suf}` },
+    });
+    expect(orgRes.status()).toBe(201);
+
+    // 1. Logged-out user clicks Sign in on landing page -> reaches sign-in
+    await page.goto('/');
+    await page.getByRole('link', { name: 'Sign in', exact: true }).click();
+    await page.waitForURL('**/sign-in');
+
+    // 2. Existing user signs in -> goes straight to /app/command (not /onboarding)
+    await page.locator('#test-clerk-id').fill(userId);
+    await page.locator('#test-email').fill(email);
+    await page.locator('#test-name').fill('Auth User');
+    await page.getByRole('button', { name: 'Continue to Workspace' }).click();
+    await page.waitForURL('**/app/command');
+    await expect(page.getByRole('heading', { name: 'Command Center' })).toBeVisible();
+
+    // 3. Logged-in user visiting /, /sign-in, /sign-up, or /onboarding automatically enters /app/command
+    for (const path of ['/', '/sign-in', '/sign-up', '/onboarding']) {
+      await page.goto(path);
+      await page.waitForURL('**/app/command');
+      await expect(page.getByRole('heading', { name: 'Command Center' })).toBeVisible();
+    }
+
+    // 4. Page reload preserves authentication, active workspace, and owner ID
+    await page.reload();
+    await page.waitForURL('**/app/command');
+    await expect(page.getByRole('heading', { name: 'Command Center' })).toBeVisible();
+    await expect(page.getByLabel('Select organization')).toContainText('Auth Corp');
+
+    const storedOwnerBeforeSignOut = await page.evaluate(() =>
+      window.localStorage.getItem('nexus_active_tenant_user_id'),
+    );
+    expect(storedOwnerBeforeSignOut).toBe(userId);
+
+    // 5. Sign out clears tenant localStorage and returns to /sign-in
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await page.waitForURL('**/sign-in');
+    await expect(page.getByText('Sign in to NEXUS')).toBeVisible();
+
+    const storedOrg = await page.evaluate(() => window.localStorage.getItem('nexus_active_org_id'));
+    const storedWs = await page.evaluate(() => window.localStorage.getItem('nexus_active_ws_id'));
+    const storedOwner = await page.evaluate(() =>
+      window.localStorage.getItem('nexus_active_tenant_user_id'),
+    );
+    expect(storedOrg).toBeNull();
+    expect(storedWs).toBeNull();
+    expect(storedOwner).toBeNull();
+
+    // 6. Stale localStorage from a different user on fresh sign-in is cleared and never reused
+    await page.evaluate(() => {
+      window.localStorage.setItem('nexus_active_org_id', '00000000-0000-0000-0000-000000000999');
+      window.localStorage.setItem('nexus_active_ws_id', '00000000-0000-0000-0000-000000000888');
+      window.localStorage.setItem('nexus_active_tenant_user_id', 'different_previous_user');
+    });
+    await page.locator('#test-clerk-id').fill(userId);
+    await page.locator('#test-email').fill(email);
+    await page.locator('#test-name').fill('Auth User');
+    await page.getByRole('button', { name: 'Continue to Workspace' }).click();
+    await page.waitForURL('**/app/command');
+    await expect(page.getByRole('heading', { name: 'Command Center' })).toBeVisible();
+
+    const replacedOrg = await page.evaluate(() =>
+      window.localStorage.getItem('nexus_active_org_id'),
+    );
+    const replacedOwner = await page.evaluate(() =>
+      window.localStorage.getItem('nexus_active_tenant_user_id'),
+    );
+    expect(replacedOrg).not.toBe('00000000-0000-0000-0000-000000000999');
+    expect(replacedOwner).toBe(userId);
+  });
+
+  test('does not redirect to /onboarding on 409/500 API errors and supports functional Retry and Sign out', async ({
+    page,
+    request,
+  }) => {
+    const suf = `${Date.now()}-err`;
+    const userId = `err_user_${suf}`;
+    const email = `err_${suf}@nexus.test`;
+    const token = `Bearer test:${userId}:${email}:Err User`;
+
+    const orgRes = await request.post('http://localhost:4001/api/v1/orgs', {
+      headers: { Authorization: token },
+      data: { name: 'Retry Corp', slug: `retry-corp-${suf}` },
+    });
+    expect(orgRes.status()).toBe(201);
+
+    await page.goto('/sign-in');
+    await page.locator('#test-clerk-id').fill(userId);
+    await page.locator('#test-email').fill(email);
+    await page.locator('#test-name').fill('Err User');
+
+    // Intercept /api/v1/orgs with 409 CONFLICT first, then 500, then allow
+    let mode: '409' | '500' | 'ok' = '409';
+    await page.route('**/api/v1/orgs', async (route) => {
+      if (mode === '409') {
+        await route.fulfill({
+          status: 409,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            success: false,
+            error: {
+              code: 'CONFLICT',
+              message:
+                'An account with this email address is already registered to a different user identity.',
+            },
+          }),
+        });
+        return;
+      }
+      if (mode === '500') {
+        await route.fulfill({
+          status: 500,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            success: false,
+            error: {
+              code: 'INTERNAL_ERROR',
+              message: 'Simulated internal server error',
+            },
+          }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.getByRole('button', { name: 'Continue to Workspace' }).click();
+    await page.waitForURL('**/app/command');
+
+    // 1. 409 CONFLICT: stays on /app/command (NOT /onboarding), displays error + Retry + Sign out
+    await expect(page.getByText('Unable to Load Your Workspace')).toBeVisible();
+    await expect(
+      page.getByText(
+        'An account with this email address is already registered to a different user identity.',
+      ),
+    ).toBeVisible();
+    expect(page.url()).toContain('/app/command');
+
+    // 2. 500 INTERNAL_ERROR on Retry: stays on /app/command (NOT /onboarding), displays 500 error
+    mode = '500';
+    await page.getByRole('button', { name: 'Retry' }).click();
+    await expect(page.getByText('Simulated internal server error')).toBeVisible();
+    expect(page.url()).toContain('/app/command');
+
+    // 3. Functional Retry recovers once API succeeds
+    mode = 'ok';
+    await page.getByRole('button', { name: 'Retry' }).click();
+    await expect(page.getByRole('heading', { name: 'Command Center' })).toBeVisible();
+
+    // 4. 409 error state Sign out clears tenant localStorage and returns to /sign-in
+    mode = '409';
+    await page.reload();
+    await expect(
+      page.getByText(
+        'An account with this email address is already registered to a different user identity.',
+      ),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await page.waitForURL('**/sign-in');
+    await expect(page.getByText('Sign in to NEXUS')).toBeVisible();
+
+    const clearedOrg = await page.evaluate(() => window.localStorage.getItem('nexus_active_org_id'));
+    const clearedWs = await page.evaluate(() => window.localStorage.getItem('nexus_active_ws_id'));
+    const clearedOwner = await page.evaluate(() =>
+      window.localStorage.getItem('nexus_active_tenant_user_id'),
+    );
+    expect(clearedOrg).toBeNull();
+    expect(clearedWs).toBeNull();
+    expect(clearedOwner).toBeNull();
+  });
 });

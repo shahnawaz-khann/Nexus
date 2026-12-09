@@ -3,7 +3,8 @@
 import { useMutation } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import React, { useEffect, useState } from 'react';
-import { Button, Card, ErrorBanner, PageHeader } from '../../components/ui/primitives';
+import { AuthErrorState } from '../../components/auth-error-state';
+import { Button, Card, ErrorBanner, LoadingSkeleton, PageHeader } from '../../components/ui/primitives';
 import { apiFetch, ApiClientError } from '../../lib/api';
 import { useNexusAuth } from '../../lib/auth-context';
 import { useTenant } from '../../lib/tenant-context';
@@ -11,8 +12,15 @@ import type { OrganizationDto, WorkspaceDto } from '../../lib/types';
 
 export default function OnboardingPage() {
   const router = useRouter();
-  const { isLoaded, isSignedIn, getToken } = useNexusAuth();
-  const { setActiveTenant, refreshOrganizations } = useTenant();
+  const { isLoaded, isSignedIn, getToken, signOutSession } = useNexusAuth();
+  const {
+    organizations,
+    isLoading: isTenantLoading,
+    error: tenantError,
+    setActiveTenant,
+    refreshOrganizations,
+    retry,
+  } = useTenant();
 
   const [orgName, setOrgName] = useState('');
   const [orgSlug, setOrgSlug] = useState('');
@@ -21,10 +29,22 @@ export default function OnboardingPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (tenantError instanceof ApiClientError && tenantError.status === 401) {
+      void signOutSession().then(() => router.replace('/sign-in'));
+      return;
+    }
     if (isLoaded && !isSignedIn) {
       router.replace('/sign-in');
+    } else if (
+      isLoaded &&
+      isSignedIn &&
+      !isTenantLoading &&
+      !tenantError &&
+      organizations.length > 0
+    ) {
+      router.replace('/app/command');
     }
-  }, [isLoaded, isSignedIn, router]);
+  }, [isLoaded, isSignedIn, isTenantLoading, organizations.length, router, signOutSession, tenantError]);
 
   const createOrgMutation = useMutation({
     mutationFn: async () => {
@@ -71,12 +91,46 @@ export default function OnboardingPage() {
     },
   });
 
+  if (tenantError && !(tenantError instanceof ApiClientError && tenantError.status === 401)) {
+    return (
+      <AuthErrorState
+        title="Unable to Load Account Profile"
+        message={tenantError.message || 'Failed to verify your account with NEXUS API.'}
+        onRetry={() => void retry()}
+        onSignOut={async () => {
+          await signOutSession();
+          router.replace('/sign-in');
+        }}
+      />
+    );
+  }
+
+  if (!isLoaded || !isSignedIn || isTenantLoading || organizations.length > 0) {
+    return (
+      <div className="mx-auto max-w-3xl p-8">
+        <LoadingSkeleton rows={5} />
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto min-h-screen max-w-3xl px-6 py-12">
-      <PageHeader
-        title="Organization & Workspace Onboarding"
-        description="Create a new organization or accept an invitation to join an existing workspace."
-      />
+      <div className="flex items-start justify-between gap-4">
+        <PageHeader
+          title="Organization & Workspace Onboarding"
+          description="Create a new organization or accept an invitation to join an existing workspace."
+        />
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={async () => {
+            await signOutSession();
+            router.replace('/sign-in');
+          }}
+        >
+          Sign out
+        </Button>
+      </div>
 
       {error && (
         <div className="mb-6">

@@ -33,6 +33,7 @@ export interface ApiFetchOptions {
   organizationId?: string | null;
   workspaceId?: string | null;
   idempotencyKey?: string;
+  signal?: AbortSignal;
 }
 
 export async function apiFetch<T>(
@@ -60,6 +61,7 @@ export async function apiFetch<T>(
     method: options.method ?? 'GET',
     headers,
     ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+    ...(options.signal ? { signal: options.signal } : {}),
   });
 
   const payload = (await res.json().catch(() => null)) as

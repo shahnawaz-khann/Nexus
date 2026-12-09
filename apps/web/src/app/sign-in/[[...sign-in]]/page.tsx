@@ -2,16 +2,30 @@
 
 import { SignIn } from '@clerk/nextjs';
 import { useRouter } from 'next/navigation';
-import React, { useState } from 'react';
-import { Button, Card } from '../../../components/ui/primitives';
+import React, { useEffect, useState } from 'react';
+import { Button, Card, LoadingSkeleton } from '../../../components/ui/primitives';
 import { useNexusAuth } from '../../../lib/auth-context';
 
 export default function SignInPage() {
-  const { isTestMode, signInTestUser } = useNexusAuth();
+  const { isLoaded, isSignedIn, isTestMode, signInTestUser } = useNexusAuth();
   const router = useRouter();
   const [clerkId, setClerkId] = useState('e2e_owner_1');
   const [email, setEmail] = useState('owner@nexus.test');
   const [name, setName] = useState('Alice Owner');
+
+  useEffect(() => {
+    if (isLoaded && isSignedIn) {
+      router.replace('/app/command');
+    }
+  }, [isLoaded, isSignedIn, router]);
+
+  if (isLoaded && isSignedIn) {
+    return (
+      <div className="mx-auto max-w-md p-8">
+        <LoadingSkeleton rows={4} />
+      </div>
+    );
+  }
 
   if (!isTestMode) {
     return (

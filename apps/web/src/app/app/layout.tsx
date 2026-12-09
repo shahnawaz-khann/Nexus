@@ -20,6 +20,7 @@ import {
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import React, { useEffect, useState } from 'react';
+import { AuthErrorState } from '../../components/auth-error-state';
 import { LoadingSkeleton, StatusPill } from '../../components/ui/primitives';
 import { apiFetch, ApiClientError } from '../../lib/api';
 import { useNexusAuth } from '../../lib/auth-context';
@@ -44,8 +45,17 @@ export default function AppShellLayout({ children }: { children: React.ReactNode
   const pathname = usePathname();
   const router = useRouter();
   const { isLoaded, isSignedIn, getToken, signOutSession } = useNexusAuth();
-  const { me, organizations, activeOrg, activeWorkspace, role, isLoading, error, setActiveTenant } =
-    useTenant();
+  const {
+    me,
+    organizations,
+    activeOrg,
+    activeWorkspace,
+    role,
+    isLoading,
+    error,
+    setActiveTenant,
+    retry,
+  } = useTenant();
   const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
@@ -55,7 +65,7 @@ export default function AppShellLayout({ children }: { children: React.ReactNode
     }
     if (isLoaded && !isSignedIn) {
       router.replace('/sign-in');
-    } else if (isLoaded && isSignedIn && !isLoading && organizations.length === 0) {
+    } else if (isLoaded && isSignedIn && !isLoading && !error && organizations.length === 0) {
       router.replace('/onboarding');
     }
   }, [error, isLoaded, isSignedIn, isLoading, organizations.length, router, signOutSession]);
@@ -75,6 +85,20 @@ export default function AppShellLayout({ children }: { children: React.ReactNode
   });
 
   const unreadCount = (notificationsQuery.data ?? []).filter((n) => !n.readAt).length;
+
+  if (error && !(error instanceof ApiClientError && error.status === 401)) {
+    return (
+      <AuthErrorState
+        title="Unable to Load Your Workspace"
+        message={error.message || 'Failed to authenticate with NEXUS API.'}
+        onRetry={() => void retry()}
+        onSignOut={async () => {
+          await signOutSession();
+          router.replace('/sign-in');
+        }}
+      />
+    );
+  }
 
   if (!isLoaded || !isSignedIn || isLoading || !activeOrg || !activeWorkspace) {
     return (

@@ -2,11 +2,28 @@
 
 import { SignUp } from '@clerk/nextjs';
 import Link from 'next/link';
-import { Card } from '../../../components/ui/primitives';
+import { useRouter } from 'next/navigation';
+import { useEffect } from 'react';
+import { Card, LoadingSkeleton } from '../../../components/ui/primitives';
 import { useNexusAuth } from '../../../lib/auth-context';
 
 export default function SignUpPage() {
-  const { isTestMode } = useNexusAuth();
+  const router = useRouter();
+  const { isLoaded, isSignedIn, isTestMode } = useNexusAuth();
+
+  useEffect(() => {
+    if (isLoaded && isSignedIn) {
+      router.replace('/app/command');
+    }
+  }, [isLoaded, isSignedIn, router]);
+
+  if (isLoaded && isSignedIn) {
+    return (
+      <div className="mx-auto max-w-md p-8">
+        <LoadingSkeleton rows={4} />
+      </div>
+    );
+  }
 
   if (!isTestMode) {
     return (

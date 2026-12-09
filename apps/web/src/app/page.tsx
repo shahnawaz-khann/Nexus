@@ -1,7 +1,30 @@
+'use client';
+
 import { ArrowRight, CheckCircle2, Lock, ShieldCheck, Terminal, Workflow } from 'lucide-react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useEffect } from 'react';
+import { LoadingSkeleton } from '../components/ui/primitives';
+import { useNexusAuth } from '../lib/auth-context';
 
 export default function LandingPage() {
+  const router = useRouter();
+  const { isLoaded, isSignedIn } = useNexusAuth();
+
+  useEffect(() => {
+    if (isLoaded && isSignedIn) {
+      router.replace('/app/command');
+    }
+  }, [isLoaded, isSignedIn, router]);
+
+  if (isLoaded && isSignedIn) {
+    return (
+      <div className="mx-auto max-w-5xl p-8">
+        <LoadingSkeleton rows={5} />
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-50">
       <header className="border-b border-zinc-800/80">
