@@ -49,3 +49,14 @@ psql nexus_restore_verify -c "\dt"
 - **`401 UNAUTHORIZED`:** Verify `CLERK_SECRET_KEY` and `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` belong to the same Clerk instance.
 - **`502 / 504 AI_PROVIDER_ERROR`:** Check `GEMINI_API_KEY` quota, `GEMINI_MODEL` name, and `LLM_TIMEOUT_MS`.
 - **`409 STALE_TARGET`:** Expected optimistic concurrency protection when a record changed after workflow planning; re-interpret the command to refresh target versions.
+
+## 6. Identity Conflict & Failed Workspace Initialization Recovery
+### Diagnosing `409 CONFLICT` (`"An account with this email address is already registered to a different user identity."`)
+1. Check Render API logs for `"Rejected UserProfile sync: email is already associated with a different Clerk user"` to obtain `clerkUserId` (current JWT `sub`) and `conflictingUserId` (existing `user_profiles.id`).
+2. Run read-only SQL in Neon to inspect `user_profiles`, verify `emailVerified = true`, check whether `clerkUserId` already has a separate row, and list `organization_members` + `organizations` + `workspaces`.
+3. Verify in **Clerk Dashboard → Production → Users** that both Clerk IDs belong to the same legitimate owner (e.g., an older/deleted Clerk ID vs. a new Google OAuth Clerk ID). Never auto-merge based solely on email.
+4. With explicit approval, update **only** `"clerkUserId"` on the existing `user_profiles` row inside a transaction guarded by `id`, `lower(email)`, old `"clerkUserId"`, and `NOT EXISTS (... WHERE "clerkUserId" = '<new-id>')`, preserving the internal `id` UUID and all organizations/workspaces.
+
+### Failed Workspace Initialization
+- Missing database tables (`P2021`) are caught at boot by `verifyDatabaseSchema()` before the API binds its port; run `pnpm --filter @nexus/api prisma:migrate` with `DIRECT_URL` configured.
+- Non-401 API errors during workspace bootstrap (`/me`, `/orgs`) keep the user on the error boundary (`AuthErrorState`) with **Retry** and **Sign out** rather than redirecting to `/onboarding`.

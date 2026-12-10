@@ -5,7 +5,10 @@ import { createApp } from '../app.js';
 import { disconnectPrisma, getPrismaClient } from '../config/db.js';
 import { loadEnv } from '../config/env.js';
 import type { AuthProvider } from '../domain/auth/authProvider.js';
-import { resolveAndSyncUserProfile } from '../domain/auth/userProfileService.js';
+import {
+  migrateProfileClerkIdentity,
+  resolveAndSyncUserProfile,
+} from '../domain/auth/userProfileService.js';
 import { AppError } from '../middleware/errorHandler.js';
 
 const testDbUrl =
@@ -348,5 +351,66 @@ describe('Clerk Profile Sync & Invitation Email Verification', () => {
     });
     expect(updatePersisted).toHaveLength(1);
     expect(updatePersisted[0]?.clerkUserId).toBe(updateWinners[0]?.clerkUserId);
+  });
+
+  it('migrates external Clerk identity safely while preserving UserProfile ID, organizations, and workspaces', async () => {
+    const ownerRes = await request(app)
+      .post('/api/v1/orgs')
+      .set('Authorization', 'Bearer test:user_old_clerk_1:mig.owner@acme.com:Migration Owner')
+      .send({ name: 'Preserved Corp', slug: 'preserved-corp' });
+    expect(ownerRes.status).toBe(201);
+    const orgId = ownerRes.body.data.organization.id as string;
+    const wsId = ownerRes.body.data.defaultWorkspace.id as string;
+
+    const before = await prisma.userProfile.findUniqueOrThrow({
+      where: { clerkUserId: 'user_old_clerk_1' },
+    });
+
+    // Rejects mismatched email
+    await expect(
+      migrateProfileClerkIdentity({
+        profileId: before.id,
+        expectedOldClerkUserId: 'user_old_clerk_1',
+        newClerkUserId: 'user_new_clerk_2',
+        verifiedEmail: 'wrong@acme.com',
+      }),
+    ).rejects.toThrowError(/does not match/);
+
+    // Rejects mismatched expectedOldClerkUserId
+    await expect(
+      migrateProfileClerkIdentity({
+        profileId: before.id,
+        expectedOldClerkUserId: 'user_wrong_old',
+        newClerkUserId: 'user_new_clerk_2',
+        verifiedEmail: 'mig.owner@acme.com',
+      }),
+    ).rejects.toThrowError(/does not match/);
+
+    // Valid migration succeeds, preserves internal UUID, and is idempotent
+    const migrated = await migrateProfileClerkIdentity({
+      profileId: before.id,
+      expectedOldClerkUserId: 'user_old_clerk_1',
+      newClerkUserId: 'user_new_clerk_2',
+      verifiedEmail: 'Mig.Owner@ACME.com',
+    });
+    expect(migrated.id).toBe(before.id);
+    expect(migrated.clerkUserId).toBe('user_new_clerk_2');
+
+    const idempotent = await migrateProfileClerkIdentity({
+      profileId: before.id,
+      expectedOldClerkUserId: 'user_old_clerk_1',
+      newClerkUserId: 'user_new_clerk_2',
+      verifiedEmail: 'mig.owner@acme.com',
+    });
+    expect(idempotent.id).toBe(before.id);
+
+    // Verify migrated Clerk user can access existing org & workspace
+    const orgsRes = await request(app)
+      .get('/api/v1/orgs')
+      .set('Authorization', 'Bearer test:user_new_clerk_2:mig.owner@acme.com:Migration Owner');
+    expect(orgsRes.status).toBe(200);
+    expect(orgsRes.body.data).toHaveLength(1);
+    expect(orgsRes.body.data[0].id).toBe(orgId);
+    expect(orgsRes.body.data[0].workspaces[0].id).toBe(wsId);
   });
 });

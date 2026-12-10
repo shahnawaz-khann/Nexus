@@ -49,7 +49,27 @@ export class ClerkAuthProvider implements AuthProvider {
   }
 
   async fetchRemoteProfile(clerkUserId: string): Promise<VerifiedIdentity> {
-    const user = await this.clerkClient.users.getUser(clerkUserId);
+    let user: Awaited<ReturnType<typeof this.clerkClient.users.getUser>>;
+    try {
+      user = await this.clerkClient.users.getUser(clerkUserId);
+    } catch (err) {
+      const status =
+        typeof err === 'object' && err !== null && 'status' in err
+          ? (err as { status?: unknown }).status
+          : undefined;
+      if (status === 404) {
+        throw new AppError(
+          401,
+          ApiErrorCode.UNAUTHORIZED,
+          'Authenticated user account no longer exists in identity provider',
+        );
+      }
+      throw new AppError(
+        503,
+        ApiErrorCode.SERVICE_UNAVAILABLE,
+        'Identity provider is temporarily unavailable',
+      );
+    }
     const primaryEmail = user.emailAddresses.find(
       (e) => e.id === user.primaryEmailAddressId,
     ) ?? user.emailAddresses[0];

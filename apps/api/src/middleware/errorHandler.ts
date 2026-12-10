@@ -23,6 +23,18 @@ export function errorHandler(
   _next: NextFunction,
 ): void {
   if (err instanceof AppError) {
+    if (err.statusCode === 401 || err.statusCode === 403 || err.statusCode === 409) {
+      logger.warn(
+        {
+          statusCode: err.statusCode,
+          code: err.code,
+          correlationId: req.correlationId,
+          method: req.method,
+          path: req.path,
+        },
+        'Authentication or conflict error response',
+      );
+    }
     res.status(err.statusCode).json({
       success: false,
       error: {

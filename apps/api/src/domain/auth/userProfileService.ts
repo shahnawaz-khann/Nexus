@@ -195,3 +195,87 @@ export async function resolveAndSyncUserProfile(
   inFlightSyncs.set(dedupeKey, syncPromise);
   return syncPromise;
 }
+
+export interface MigrateClerkIdentityInput {
+  profileId: string;
+  expectedOldClerkUserId: string;
+  newClerkUserId: string;
+  verifiedEmail: string;
+}
+
+/**
+ * Explicitly migrates an existing UserProfile's external Clerk user ID after
+ * verified ownership has been established. Preserves the internal UserProfile
+ * UUID and all organization memberships, workspaces, and domain records.
+ */
+export async function migrateProfileClerkIdentity(
+  input: MigrateClerkIdentityInput,
+): Promise<UserProfile> {
+  const prisma = getPrismaClient();
+  const normalizedEmail = normalizeEmail(input.verifiedEmail);
+
+  return prisma.$transaction(async (tx) => {
+    const profile = await tx.userProfile.findUnique({
+      where: { id: input.profileId },
+    });
+
+    if (!profile) {
+      throw new AppError(404, ApiErrorCode.NOT_FOUND, 'Target UserProfile not found');
+    }
+
+    if (normalizeEmail(profile.email) !== normalizedEmail) {
+      throw new AppError(
+        409,
+        ApiErrorCode.CONFLICT,
+        'Verified email does not match target UserProfile',
+      );
+    }
+
+    if (!profile.emailVerified) {
+      throw new AppError(
+        403,
+        ApiErrorCode.FORBIDDEN,
+        'Target UserProfile email must be verified before identity migration',
+      );
+    }
+
+    if (profile.clerkUserId === input.newClerkUserId) {
+      return profile;
+    }
+
+    if (profile.clerkUserId !== input.expectedOldClerkUserId) {
+      throw new AppError(
+        409,
+        ApiErrorCode.CONFLICT,
+        'Existing clerkUserId does not match expected value',
+      );
+    }
+
+    const existingNew = await tx.userProfile.findUnique({
+      where: { clerkUserId: input.newClerkUserId },
+    });
+    if (existingNew && existingNew.id !== profile.id) {
+      throw new AppError(
+        409,
+        ApiErrorCode.CONFLICT,
+        'New Clerk user ID is already bound to a different UserProfile',
+      );
+    }
+
+    const updated = await tx.userProfile.update({
+      where: { id: profile.id },
+      data: { clerkUserId: input.newClerkUserId },
+    });
+
+    logger.info(
+      {
+        profileId: profile.id,
+        oldClerkUserId: input.expectedOldClerkUserId,
+        newClerkUserId: input.newClerkUserId,
+      },
+      'Migrated UserProfile external Clerk identity',
+    );
+
+    return updated;
+  });
+}

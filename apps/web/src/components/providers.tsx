@@ -3,6 +3,7 @@
 import { ClerkProvider } from '@clerk/nextjs';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import React, { useState } from 'react';
+import { ApiClientError } from '../lib/api';
 import {
   ClerkAuthSessionProvider,
   isTestAuthEnabled,
@@ -18,7 +19,12 @@ export function Providers({ children }: { children: React.ReactNode }) {
         defaultOptions: {
           queries: {
             staleTime: 10_000,
-            retry: 1,
+            retry: (failureCount, error) => {
+              if (error instanceof ApiClientError && error.status < 500 && error.status !== 429) {
+                return false;
+              }
+              return failureCount < 1;
+            },
           },
         },
       }),

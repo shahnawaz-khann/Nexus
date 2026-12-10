@@ -51,10 +51,8 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
         clearPersistedTenantSelection();
         setSelectedOrgId(null);
         setSelectedWsId(null);
-        void queryClient.cancelQueries({ queryKey: ['me'] });
-        void queryClient.cancelQueries({ queryKey: ['orgs'] });
-        queryClient.removeQueries({ queryKey: ['me'] });
-        queryClient.removeQueries({ queryKey: ['orgs'] });
+        void queryClient.cancelQueries();
+        queryClient.clear();
       }
       previousUserIdRef.current = null;
       return;
@@ -73,12 +71,15 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
       clearPersistedTenantSelection();
       setSelectedOrgId(null);
       setSelectedWsId(null);
-      const isOtherUserQuery = (query: { queryKey: readonly unknown[] }) =>
-        query.queryKey[1] !== userId;
-      void queryClient.cancelQueries({ queryKey: ['me'], predicate: isOtherUserQuery });
-      void queryClient.cancelQueries({ queryKey: ['orgs'], predicate: isOtherUserQuery });
-      queryClient.removeQueries({ queryKey: ['me'], predicate: isOtherUserQuery });
-      queryClient.removeQueries({ queryKey: ['orgs'], predicate: isOtherUserQuery });
+      const isNotCurrentUserBootstrap = (query: { queryKey: readonly unknown[] }) => {
+        const key = query.queryKey[0];
+        if (key === 'me' || key === 'orgs') {
+          return query.queryKey[1] !== userId;
+        }
+        return true;
+      };
+      void queryClient.cancelQueries({ predicate: isNotCurrentUserBootstrap });
+      queryClient.removeQueries({ predicate: isNotCurrentUserBootstrap });
     } else if (storedOwner === userId) {
       setSelectedOrgId(window.localStorage.getItem(ORG_KEY));
       setSelectedWsId(window.localStorage.getItem(WS_KEY));
