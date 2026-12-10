@@ -10,7 +10,7 @@ test.describe('NEXUS End-to-End Platform Journeys', () => {
     page,
   }) => {
     await page.goto('/app/command');
-    await page.waitForURL('**/sign-in');
+    await page.waitForURL((url) => url.pathname === '/sign-in');
     await expect(page.getByText('Sign in to NEXUS')).toBeVisible();
   });
 
@@ -176,8 +176,9 @@ test.describe('NEXUS End-to-End Platform Journeys', () => {
     });
     expect(orgRes.status()).toBe(201);
 
-    // 1. Logged-out user clicks Sign in on landing page -> reaches sign-in
+    // 1. Logged-out user can view public landing page and clicks Sign in -> reaches sign-in
     await page.goto('/');
+    await expect(page.getByText('Your Intent. Your Workflow. Executed.')).toBeVisible();
     await page.getByRole('link', { name: 'Sign in', exact: true }).click();
     await page.waitForURL('**/sign-in');
 
@@ -189,14 +190,32 @@ test.describe('NEXUS End-to-End Platform Journeys', () => {
     await page.waitForURL('**/app/command');
     await expect(page.getByRole('heading', { name: 'Command Center' })).toBeVisible();
 
-    // 3. Logged-in user visiting /, /sign-in, /sign-up, or /onboarding automatically enters /app/command
-    for (const path of ['/', '/sign-in', '/sign-up', '/onboarding']) {
+    // 3. Logged-in user visiting /sign-in, /sign-up, or /onboarding automatically enters /app/command
+    for (const path of ['/sign-in', '/sign-up', '/onboarding']) {
       await page.goto(path);
       await page.waitForURL('**/app/command');
       await expect(page.getByRole('heading', { name: 'Command Center' })).toBeVisible();
     }
 
+    // 3b. Logged-in user can view public landing page / and click protected CTAs directly without /sign-in
+    await page.goto('/');
+    await expect(page.getByRole('link', { name: 'Open Workspace' })).toBeVisible();
+    for (const cta of [
+      { name: 'Open Command Center', expectedPath: '/app/command' },
+      { name: 'Open Dashboard', expectedPath: '/app/dashboard' },
+      { name: /Plan-Time Resolution/, expectedPath: '/app/command' },
+      { name: /Approval & RBAC Gates/, expectedPath: '/app/approvals' },
+      { name: /Verified Mutations/, expectedPath: '/app/executions' },
+      { name: /Append-Only Audit Trail/, expectedPath: '/app/audit' },
+    ]) {
+      await expect(page.getByRole('link', { name: cta.name })).toHaveAttribute('href', cta.expectedPath);
+    }
+    await page.getByRole('link', { name: 'Open Dashboard' }).click();
+    await page.waitForURL('**/app/dashboard');
+    await expect(page.getByRole('heading', { name: 'Operational Dashboard' })).toBeVisible();
+
     // 4. Page reload preserves authentication, active workspace, and owner ID
+    await page.goto('/app/command');
     await page.reload();
     await page.waitForURL('**/app/command');
     await expect(page.getByRole('heading', { name: 'Command Center' })).toBeVisible();
@@ -207,10 +226,14 @@ test.describe('NEXUS End-to-End Platform Journeys', () => {
     );
     expect(storedOwnerBeforeSignOut).toBe(userId);
 
-    // 5. Sign out clears tenant localStorage and returns to /sign-in
+    // 5. Sign out clears tenant localStorage and restores logged-out experience
     await page.getByRole('button', { name: 'Sign out' }).click();
     await page.waitForURL('**/sign-in');
     await expect(page.getByText('Sign in to NEXUS')).toBeVisible();
+
+    await page.goto('/');
+    await expect(page.getByRole('link', { name: 'Sign in', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Get started' })).toBeVisible();
 
     const storedOrg = await page.evaluate(() => window.localStorage.getItem('nexus_active_org_id'));
     const storedWs = await page.evaluate(() => window.localStorage.getItem('nexus_active_ws_id'));
@@ -220,6 +243,9 @@ test.describe('NEXUS End-to-End Platform Journeys', () => {
     expect(storedOrg).toBeNull();
     expect(storedWs).toBeNull();
     expect(storedOwner).toBeNull();
+
+    // 5b. Navigate back to /sign-in for fresh sign-in test
+    await page.goto('/sign-in');
 
     // 6. Stale localStorage from a different user on fresh sign-in is cleared and never reused
     await page.evaluate(() => {
@@ -342,5 +368,70 @@ test.describe('NEXUS End-to-End Platform Journeys', () => {
     expect(clearedOrg).toBeNull();
     expect(clearedWs).toBeNull();
     expect(clearedOwner).toBeNull();
+  });
+
+  test('landing page protected CTAs preserve intended destination across sign-in and onboarding', async ({
+    page,
+    request,
+  }) => {
+    const suf = `${Date.now()}-redir`;
+
+    // 1. Logged-out user sees all protected landing CTAs pointing to /sign-in?redirect_url=...
+    await page.goto('/');
+    for (const cta of [
+      { name: 'Open Command Center', target: '/app/command' },
+      { name: /Plan-Time Resolution/, target: '/app/command' },
+      { name: /Approval & RBAC Gates/, target: '/app/approvals' },
+      { name: /Verified Mutations/, target: '/app/executions' },
+      { name: /Append-Only Audit Trail/, target: '/app/audit' },
+    ]) {
+      await expect(page.getByRole('link', { name: cta.name })).toHaveAttribute(
+        'href',
+        `/sign-in?redirect_url=${encodeURIComponent(cta.target)}`,
+      );
+    }
+
+    // 2. Existing user clicks Approval & RBAC Gates while logged out -> signs in -> lands on /app/approvals
+    const existingId = `redir_existing_${suf}`;
+    const existingEmail = `redir_existing_${suf}@nexus.test`;
+    const seedRes = await request.post('http://localhost:4001/api/v1/orgs', {
+      headers: { Authorization: `Bearer test:${existingId}:${existingEmail}:Existing Redir` },
+      data: { name: 'Redir Corp', slug: `redir-corp-${suf}` },
+    });
+    expect(seedRes.status()).toBe(201);
+
+    await page.goto('/');
+    await page.getByRole('link', { name: /Approval & RBAC Gates/ }).click();
+    await page.waitForURL((url) => url.pathname === '/sign-in');
+    await page.locator('#test-clerk-id').fill(existingId);
+    await page.locator('#test-email').fill(existingEmail);
+    await page.locator('#test-name').fill('Existing Redir');
+    await page.getByRole('button', { name: 'Continue to Workspace' }).click();
+    await page.waitForURL('**/app/approvals');
+    await expect(page.getByRole('heading', { name: 'Approval Center' })).toBeVisible();
+
+    // Sign out before testing new user onboarding redirect preservation
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await page.waitForURL('**/sign-in');
+
+    // 3. New user clicks Append-Only Audit Trail while logged out -> signs in -> onboarding -> lands on /app/audit
+    const newId = `redir_new_${suf}`;
+    const newEmail = `redir_new_${suf}@nexus.test`;
+    await page.goto('/');
+    await page.getByRole('link', { name: /Append-Only Audit Trail/ }).click();
+    await page.waitForURL((url) => url.pathname === '/sign-in');
+    await page.locator('#test-clerk-id').fill(newId);
+    await page.locator('#test-email').fill(newEmail);
+    await page.locator('#test-name').fill('New Redir');
+    await page.getByRole('button', { name: 'Continue to Workspace' }).click();
+
+    await page.waitForURL((url) => url.pathname === '/onboarding');
+    expect(new URL(page.url()).searchParams.get('redirect_url')).toBe('/app/audit');
+
+    await page.locator('#org-name').fill(`New Redir Org ${suf}`);
+    await page.locator('#org-slug').fill(`new-redir-${suf}`);
+    await page.getByRole('button', { name: 'Create Organization' }).click();
+    await page.waitForURL('**/app/audit');
+    await expect(page.getByRole('heading', { name: 'Audit Logs' })).toBeVisible();
   });
 });

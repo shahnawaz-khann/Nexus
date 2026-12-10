@@ -1,25 +1,29 @@
 'use client';
 
 import { SignIn } from '@clerk/nextjs';
-import { useRouter } from 'next/navigation';
-import React, { useEffect, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import React, { Suspense, useEffect, useState } from 'react';
 import { Button, Card, LoadingSkeleton } from '../../../components/ui/primitives';
 import { useNexusAuth } from '../../../lib/auth-context';
+import { sanitizeRedirectUrl } from '../../../lib/auth-redirect';
 
-export default function SignInPage() {
+function SignInContent() {
   const { isLoaded, isSignedIn, isTestMode, signInTestUser } = useNexusAuth();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const redirectUrl = sanitizeRedirectUrl(searchParams.get('redirect_url'), '/app/command');
+
   const [clerkId, setClerkId] = useState('e2e_owner_1');
   const [email, setEmail] = useState('owner@nexus.test');
   const [name, setName] = useState('Alice Owner');
 
   useEffect(() => {
     if (isLoaded && isSignedIn) {
-      router.replace('/app/command');
+      router.replace(redirectUrl);
     }
-  }, [isLoaded, isSignedIn, router]);
+  }, [isLoaded, isSignedIn, redirectUrl, router]);
 
-  if (isLoaded && isSignedIn) {
+  if (!isLoaded || isSignedIn) {
     return (
       <div className="mx-auto max-w-md p-8">
         <LoadingSkeleton rows={4} />
@@ -30,7 +34,7 @@ export default function SignInPage() {
   if (!isTestMode) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-zinc-950 p-6">
-        <SignIn fallbackRedirectUrl="/app/command" />
+        <SignIn fallbackRedirectUrl={redirectUrl} />
       </div>
     );
   }
@@ -38,7 +42,7 @@ export default function SignInPage() {
   const handleTestSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     signInTestUser(`test:${clerkId.trim()}:${email.trim()}:${name.trim()}`);
-    router.push('/app/command');
+    router.push(redirectUrl);
   };
 
   return (
@@ -98,5 +102,19 @@ export default function SignInPage() {
         </form>
       </Card>
     </div>
+  );
+}
+
+export default function SignInPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="mx-auto max-w-md p-8">
+          <LoadingSkeleton rows={4} />
+        </div>
+      }
+    >
+      <SignInContent />
+    </Suspense>
   );
 }

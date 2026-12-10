@@ -1,54 +1,94 @@
 'use client';
 
-import { ArrowRight, CheckCircle2, Lock, ShieldCheck, Terminal, Workflow } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Lock, LogOut, ShieldCheck, Terminal, Workflow } from 'lucide-react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { useEffect } from 'react';
-import { LoadingSkeleton } from '../components/ui/primitives';
+import { ProtectedLink } from '../components/protected-link';
 import { useNexusAuth } from '../lib/auth-context';
 
+const FEATURE_CARDS = [
+  {
+    href: '/app/command',
+    title: 'Plan-Time Resolution',
+    description:
+      'Every target ID and optimistic concurrency version is resolved before preview and locked into a SHA-256 plan hash.',
+    icon: Workflow,
+    iconClass: 'text-indigo-400',
+  },
+  {
+    href: '/app/approvals',
+    title: 'Approval & RBAC Gates',
+    description:
+      'Single-tier organization RBAC with separation-of-duties enforcement on high-risk actions.',
+    icon: Lock,
+    iconClass: 'text-amber-400',
+  },
+  {
+    href: '/app/executions',
+    title: 'Verified Mutations',
+    description:
+      'Atomic step transactions paired with read-only post-commit database verification.',
+    icon: CheckCircle2,
+    iconClass: 'text-emerald-400',
+  },
+  {
+    href: '/app/audit',
+    title: 'Append-Only Audit Trail',
+    description:
+      'Immutable audit records capturing actor, action, correlation ID, and verification status.',
+    icon: ShieldCheck,
+    iconClass: 'text-sky-400',
+  },
+] as const;
+
 export default function LandingPage() {
-  const router = useRouter();
-  const { isLoaded, isSignedIn } = useNexusAuth();
-
-  useEffect(() => {
-    if (isLoaded && isSignedIn) {
-      router.replace('/app/command');
-    }
-  }, [isLoaded, isSignedIn, router]);
-
-  if (isLoaded && isSignedIn) {
-    return (
-      <div className="mx-auto max-w-5xl p-8">
-        <LoadingSkeleton rows={5} />
-      </div>
-    );
-  }
+  const { isLoaded, isSignedIn, signOutSession } = useNexusAuth();
 
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-50">
       <header className="border-b border-zinc-800/80">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
-          <div className="flex items-center gap-2.5">
+          <Link href="/" className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-md bg-indigo-600 font-mono text-sm font-bold text-white">
               N
             </div>
             <span className="text-base font-semibold tracking-tight">NEXUS</span>
-          </div>
+          </Link>
           <div className="flex items-center gap-3">
-            <Link
-              href="/sign-in"
-              className="rounded-md px-3 py-1.5 text-sm text-zinc-300 hover:bg-zinc-900 hover:text-zinc-50"
-            >
-              Sign in
-            </Link>
-            <Link
-              href="/sign-up"
-              className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-indigo-500"
-            >
-              Get started
-              <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
+            {isLoaded && isSignedIn ? (
+              <>
+                <Link
+                  href="/app/command"
+                  className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-indigo-500"
+                >
+                  Open Workspace
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => void signOutSession()}
+                  className="inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm text-zinc-300 hover:bg-zinc-900 hover:text-zinc-50"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  Sign out
+                </button>
+              </>
+            ) : (
+              <>
+                <Link
+                  href="/sign-in"
+                  className="rounded-md px-3 py-1.5 text-sm text-zinc-300 hover:bg-zinc-900 hover:text-zinc-50"
+                >
+                  Sign in
+                </Link>
+                <Link
+                  href="/sign-up"
+                  className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-indigo-500"
+                >
+                  Get started
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              </>
+            )}
           </div>
         </div>
       </header>
@@ -68,54 +108,50 @@ export default function LandingPage() {
             against PostgreSQL.
           </p>
           <div className="flex flex-wrap items-center gap-3 pt-2">
-            <Link
+            <ProtectedLink
               href="/app/command"
               className="inline-flex items-center gap-2 rounded-md bg-indigo-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-indigo-500"
             >
               <Terminal className="h-4 w-4" />
               Open Command Center
-            </Link>
-            <Link
-              href="/sign-in"
-              className="inline-flex items-center gap-2 rounded-md border border-zinc-700 bg-zinc-900 px-5 py-2.5 text-sm font-medium text-zinc-200 hover:bg-zinc-800"
-            >
-              Sign in to Workspace
-            </Link>
+            </ProtectedLink>
+            {isLoaded && isSignedIn ? (
+              <ProtectedLink
+                href="/app/dashboard"
+                className="inline-flex items-center gap-2 rounded-md border border-zinc-700 bg-zinc-900 px-5 py-2.5 text-sm font-medium text-zinc-200 hover:bg-zinc-800"
+              >
+                Open Dashboard
+              </ProtectedLink>
+            ) : (
+              <Link
+                href="/sign-in"
+                className="inline-flex items-center gap-2 rounded-md border border-zinc-700 bg-zinc-900 px-5 py-2.5 text-sm font-medium text-zinc-200 hover:bg-zinc-800"
+              >
+                Sign in to Workspace
+              </Link>
+            )}
           </div>
         </div>
 
         <section className="mt-20 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-5">
-            <Workflow className="mb-3 h-5 w-5 text-indigo-400" />
-            <h2 className="text-sm font-semibold text-zinc-100">Plan-Time Resolution</h2>
-            <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
-              Every target ID and optimistic concurrency version is resolved before preview and
-              locked into a SHA-256 plan hash.
-            </p>
-          </div>
-          <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-5">
-            <Lock className="mb-3 h-5 w-5 text-amber-400" />
-            <h2 className="text-sm font-semibold text-zinc-100">Approval &amp; RBAC Gates</h2>
-            <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
-              Single-tier organization RBAC with separation-of-duties enforcement on high-risk
-              actions.
-            </p>
-          </div>
-          <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-5">
-            <CheckCircle2 className="mb-3 h-5 w-5 text-emerald-400" />
-            <h2 className="text-sm font-semibold text-zinc-100">Verified Mutations</h2>
-            <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
-              Atomic step transactions paired with read-only post-commit database verification.
-            </p>
-          </div>
-          <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-5">
-            <ShieldCheck className="mb-3 h-5 w-5 text-sky-400" />
-            <h2 className="text-sm font-semibold text-zinc-100">Append-Only Audit Trail</h2>
-            <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
-              Immutable audit records capturing actor, action, correlation ID, and verification
-              status.
-            </p>
-          </div>
+          {FEATURE_CARDS.map((card) => {
+            const Icon = card.icon;
+            return (
+              <ProtectedLink
+                key={card.href}
+                href={card.href}
+                className="group rounded-lg border border-zinc-800 bg-zinc-900/50 p-5 transition-colors hover:border-indigo-500/50 hover:bg-zinc-900"
+              >
+                <Icon className={`mb-3 h-5 w-5 ${card.iconClass}`} />
+                <h2 className="text-sm font-semibold text-zinc-100 group-hover:text-white">
+                  {card.title}
+                </h2>
+                <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
+                  {card.description}
+                </p>
+              </ProtectedLink>
+            );
+          })}
         </section>
       </main>
     </div>

@@ -24,6 +24,7 @@ import { AuthErrorState } from '../../components/auth-error-state';
 import { LoadingSkeleton, StatusPill } from '../../components/ui/primitives';
 import { apiFetch, ApiClientError } from '../../lib/api';
 import { useNexusAuth } from '../../lib/auth-context';
+import { buildOnboardingUrl, buildSignInUrl } from '../../lib/auth-redirect';
 import { useTenant } from '../../lib/tenant-context';
 import type { NotificationDto } from '../../lib/types';
 
@@ -60,15 +61,15 @@ export default function AppShellLayout({ children }: { children: React.ReactNode
 
   useEffect(() => {
     if (error instanceof ApiClientError && error.status === 401) {
-      void signOutSession().then(() => router.replace('/sign-in'));
+      void signOutSession().then(() => router.replace(buildSignInUrl(pathname)));
       return;
     }
     if (isLoaded && !isSignedIn) {
-      router.replace('/sign-in');
+      router.replace(buildSignInUrl(pathname));
     } else if (isLoaded && isSignedIn && !isLoading && !error && organizations.length === 0) {
-      router.replace('/onboarding');
+      router.replace(buildOnboardingUrl(pathname));
     }
-  }, [error, isLoaded, isSignedIn, isLoading, organizations.length, router, signOutSession]);
+  }, [error, isLoaded, isSignedIn, isLoading, organizations.length, pathname, router, signOutSession]);
 
   const notificationsQuery = useQuery({
     queryKey: ['notifications', activeOrg?.id, activeWorkspace?.id],

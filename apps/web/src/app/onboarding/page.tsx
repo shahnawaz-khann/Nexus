@@ -1,17 +1,20 @@
 'use client';
 
 import { useMutation } from '@tanstack/react-query';
-import { useRouter } from 'next/navigation';
-import React, { useEffect, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import React, { Suspense, useEffect, useState } from 'react';
 import { AuthErrorState } from '../../components/auth-error-state';
 import { Button, Card, ErrorBanner, LoadingSkeleton, PageHeader } from '../../components/ui/primitives';
 import { apiFetch, ApiClientError } from '../../lib/api';
 import { useNexusAuth } from '../../lib/auth-context';
+import { buildSignInUrl, sanitizeRedirectUrl } from '../../lib/auth-redirect';
 import { useTenant } from '../../lib/tenant-context';
 import type { OrganizationDto, WorkspaceDto } from '../../lib/types';
 
-export default function OnboardingPage() {
+function OnboardingContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const redirectUrl = sanitizeRedirectUrl(searchParams.get('redirect_url'), '/app/command');
   const { isLoaded, isSignedIn, getToken, signOutSession } = useNexusAuth();
   const {
     organizations,
@@ -30,11 +33,11 @@ export default function OnboardingPage() {
 
   useEffect(() => {
     if (tenantError instanceof ApiClientError && tenantError.status === 401) {
-      void signOutSession().then(() => router.replace('/sign-in'));
+      void signOutSession().then(() => router.replace(buildSignInUrl(redirectUrl)));
       return;
     }
     if (isLoaded && !isSignedIn) {
-      router.replace('/sign-in');
+      router.replace(buildSignInUrl(redirectUrl));
     } else if (
       isLoaded &&
       isSignedIn &&
@@ -42,9 +45,18 @@ export default function OnboardingPage() {
       !tenantError &&
       organizations.length > 0
     ) {
-      router.replace('/app/command');
+      router.replace(redirectUrl);
     }
-  }, [isLoaded, isSignedIn, isTenantLoading, organizations.length, router, signOutSession, tenantError]);
+  }, [
+    isLoaded,
+    isSignedIn,
+    isTenantLoading,
+    organizations.length,
+    redirectUrl,
+    router,
+    signOutSession,
+    tenantError,
+  ]);
 
   const createOrgMutation = useMutation({
     mutationFn: async () => {
@@ -66,7 +78,7 @@ export default function OnboardingPage() {
     onSuccess: async (data) => {
       setActiveTenant(data.organization.id, data.defaultWorkspace.id);
       await refreshOrganizations();
-      router.push('/app/command');
+      router.push(redirectUrl);
     },
     onError: (err) => {
       setError(err instanceof ApiClientError ? err.message : 'Failed to create organization');
@@ -84,7 +96,7 @@ export default function OnboardingPage() {
     },
     onSuccess: async () => {
       await refreshOrganizations();
-      router.push('/app/command');
+      router.push(redirectUrl);
     },
     onError: (err) => {
       setError(err instanceof ApiClientError ? err.message : 'Failed to accept invitation');
@@ -246,5 +258,19 @@ export default function OnboardingPage() {
         </Card>
       </div>
     </div>
+  );
+}
+
+export default function OnboardingPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="mx-auto max-w-3xl p-8">
+          <LoadingSkeleton rows={5} />
+        </div>
+      }
+    >
+      <OnboardingContent />
+    </Suspense>
   );
 }
