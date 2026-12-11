@@ -290,9 +290,9 @@ test.describe('NEXUS End-to-End Platform Journeys', () => {
     await page.locator('#test-email').fill(email);
     await page.locator('#test-name').fill('Err User');
 
-    // Intercept /api/v1/orgs with 409 CONFLICT first, then 500, then allow
+    // Intercept /api/v1/bootstrap with 409 CONFLICT first, then 500, then allow
     let mode: '409' | '500' | 'ok' = '409';
-    await page.route('**/api/v1/orgs', async (route) => {
+    await page.route('**/api/v1/bootstrap', async (route) => {
       if (mode === '409') {
         await route.fulfill({
           status: 409,
@@ -340,7 +340,9 @@ test.describe('NEXUS End-to-End Platform Journeys', () => {
     // 2. 500 INTERNAL_ERROR on Retry: stays on /app/command (NOT /onboarding), displays 500 error
     mode = '500';
     await page.getByRole('button', { name: 'Retry' }).click();
-    await expect(page.getByText('Simulated internal server error')).toBeVisible();
+    await expect(page.getByText('Simulated internal server error')).toBeVisible({
+      timeout: 10_000,
+    });
     expect(page.url()).toContain('/app/command');
 
     // 3. Functional Retry recovers once API succeeds
@@ -433,5 +435,71 @@ test.describe('NEXUS End-to-End Platform Journeys', () => {
     await page.getByRole('button', { name: 'Create Organization' }).click();
     await page.waitForURL('**/app/audit');
     await expect(page.getByRole('heading', { name: 'Audit Logs' })).toBeVisible();
+  });
+
+  test('supports account switching and organization switching without tenant cache leakage', async ({
+    page,
+    request,
+  }) => {
+    const suf = `${Date.now().toString().slice(-6)}sw`;
+    const userAId = `switch_a_${suf}`;
+    const userAEmail = `switch_a_${suf}@nexus.test`;
+    const userBId = `switch_b_${suf}`;
+    const userBEmail = `switch_b_${suf}@nexus.test`;
+
+    // Seed two orgs for User A and one org for User B
+    const orgA1Res = await request.post('http://localhost:4001/api/v1/orgs', {
+      headers: { Authorization: `Bearer test:${userAId}:${userAEmail}:Switch A` },
+      data: { name: `Switch Org A1 ${suf}`, slug: `switch-a1-${suf}` },
+    });
+    expect(orgA1Res.status()).toBe(201);
+
+    const orgA2Res = await request.post('http://localhost:4001/api/v1/orgs', {
+      headers: { Authorization: `Bearer test:${userAId}:${userAEmail}:Switch A` },
+      data: { name: `Switch Org A2 ${suf}`, slug: `switch-a2-${suf}` },
+    });
+    expect(orgA2Res.status()).toBe(201);
+    const orgA2Id = (await orgA2Res.json()).data.organization.id as string;
+
+    const orgBRes = await request.post('http://localhost:4001/api/v1/orgs', {
+      headers: { Authorization: `Bearer test:${userBId}:${userBEmail}:Switch B` },
+      data: { name: `Switch Org B ${suf}`, slug: `switch-b-${suf}` },
+    });
+    expect(orgBRes.status()).toBe(201);
+
+    // Sign in as User A, switch to Org A2, verify Dashboard loads
+    await page.goto('/sign-in');
+    await page.locator('#test-clerk-id').fill(userAId);
+    await page.locator('#test-email').fill(userAEmail);
+    await page.locator('#test-name').fill('Switch A');
+    await page.getByRole('button', { name: 'Continue to Workspace' }).click();
+    await page.waitForURL('**/app/command');
+
+    const orgSelect = page.getByLabel('Select organization');
+    await orgSelect.selectOption(orgA2Id);
+    await expect(orgSelect).toHaveValue(orgA2Id);
+
+    await page.getByRole('link', { name: 'Dashboard' }).click();
+    await page.waitForURL('**/app/dashboard');
+    await expect(page.getByRole('heading', { name: 'Operational Dashboard' })).toBeVisible();
+
+    // Sign out and sign in as User B -> must see only Org B, never Org A1/A2
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await page.waitForURL('**/sign-in');
+
+    await page.locator('#test-clerk-id').fill(userBId);
+    await page.locator('#test-email').fill(userBEmail);
+    await page.locator('#test-name').fill('Switch B');
+    await page.getByRole('button', { name: 'Continue to Workspace' }).click();
+    await page.waitForURL('**/app/command');
+
+    await expect(page.getByLabel('Select organization')).toContainText(`Switch Org B ${suf}`);
+    await expect(page.getByLabel('Select organization')).not.toContainText(`Switch Org A1 ${suf}`);
+    await expect(page.getByLabel('Select organization')).not.toContainText(`Switch Org A2 ${suf}`);
+
+    // Reload preserves User B session & Org B
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Command Center' })).toBeVisible();
+    await expect(page.getByLabel('Select organization')).toContainText(`Switch Org B ${suf}`);
   });
 });

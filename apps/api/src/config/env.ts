@@ -10,6 +10,8 @@ const envSchema = z
     DIRECT_URL: z.string().url('DIRECT_URL must be a valid PostgreSQL connection URL').optional(),
     AUTH_PROVIDER: z.enum(['clerk', 'test']).default('clerk'),
     CLERK_SECRET_KEY: z.string().optional(),
+    CLERK_JWT_KEY: z.string().optional(),
+    CLERK_AUTHORIZED_PARTIES: z.string().optional(),
     LLM_PROVIDER: z.enum(['gemini', 'mock']).default('gemini'),
     GEMINI_API_KEY: z.string().optional(),
     GEMINI_MODEL: z.string().min(1).default('gemini-2.5-flash'),

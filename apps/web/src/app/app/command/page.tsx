@@ -38,6 +38,7 @@ export default function CommandCenterPage() {
   const capabilitiesQuery = useQuery({
     queryKey: ['intent-capabilities', activeOrg?.id, activeWorkspace?.id],
     enabled: Boolean(activeOrg && activeWorkspace),
+    staleTime: 5 * 60_000,
     queryFn: async () => {
       const token = await getToken();
       const res = await apiFetch<ActionCapabilityDto[]>('/intent/capabilities', {

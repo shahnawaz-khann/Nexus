@@ -18,13 +18,16 @@ export function Providers({ children }: { children: React.ReactNode }) {
       new QueryClient({
         defaultOptions: {
           queries: {
-            staleTime: 10_000,
+            staleTime: 15_000,
+            gcTime: 5 * 60_000,
+            refetchOnWindowFocus: false,
             retry: (failureCount, error) => {
               if (error instanceof ApiClientError && error.status < 500 && error.status !== 429) {
                 return false;
               }
-              return failureCount < 1;
+              return failureCount < 2;
             },
+            retryDelay: (attemptIndex) => Math.min(1500 * 2 ** attemptIndex, 4000),
           },
         },
       }),

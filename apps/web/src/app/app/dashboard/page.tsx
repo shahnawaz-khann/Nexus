@@ -1,6 +1,5 @@
 'use client';
 
-import { ApprovalStatus } from '@nexus/shared';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, Terminal } from 'lucide-react';
 import Link from 'next/link';
@@ -15,65 +14,35 @@ import {
 import { apiFetch } from '../../../lib/api';
 import { useNexusAuth } from '../../../lib/auth-context';
 import { useTenant } from '../../../lib/tenant-context';
-import type {
-  ApprovalDto,
-  ProjectDto,
-  TaskDto,
-  WorkflowExecutionDto,
-} from '../../../lib/types';
+import type { TaskDto, WorkflowExecutionDto } from '../../../lib/types';
+
+interface DashboardSummaryDto {
+  overdueTasks: TaskDto[];
+  overdueTotal: number;
+  projectsTotal: number;
+  pendingApprovalsCount: number;
+  recentExecutions: WorkflowExecutionDto[];
+  executionsTotal: number;
+}
 
 export default function DashboardPage() {
   const { getToken } = useNexusAuth();
   const { activeOrg, activeWorkspace } = useTenant();
   const opts = { organizationId: activeOrg?.id, workspaceId: activeWorkspace?.id };
 
-  const overdueQuery = useQuery({
-    queryKey: ['dashboard-overdue', activeOrg?.id, activeWorkspace?.id],
+  const summaryQuery = useQuery({
+    queryKey: ['dashboard-summary', activeOrg?.id, activeWorkspace?.id],
     enabled: Boolean(activeOrg && activeWorkspace),
     queryFn: async () => {
       const token = await getToken();
-      return apiFetch<TaskDto[]>('/tasks?overdue=true&pageSize=5', { token, ...opts });
+      const res = await apiFetch<DashboardSummaryDto>('/dashboard/summary', { token, ...opts });
+      return res.data;
     },
   });
 
-  const projectsQuery = useQuery({
-    queryKey: ['dashboard-projects', activeOrg?.id, activeWorkspace?.id],
-    enabled: Boolean(activeOrg && activeWorkspace),
-    queryFn: async () => {
-      const token = await getToken();
-      return apiFetch<ProjectDto[]>('/projects?pageSize=5', { token, ...opts });
-    },
-  });
-
-  const approvalsQuery = useQuery({
-    queryKey: ['dashboard-approvals', activeOrg?.id, activeWorkspace?.id],
-    enabled: Boolean(activeOrg && activeWorkspace),
-    queryFn: async () => {
-      const token = await getToken();
-      return apiFetch<ApprovalDto[]>(`/approvals?status=${ApprovalStatus.PENDING}`, {
-        token,
-        ...opts,
-      });
-    },
-  });
-
-  const executionsQuery = useQuery({
-    queryKey: ['dashboard-executions', activeOrg?.id, activeWorkspace?.id],
-    enabled: Boolean(activeOrg && activeWorkspace),
-    queryFn: async () => {
-      const token = await getToken();
-      return apiFetch<WorkflowExecutionDto[]>('/executions?pageSize=5', { token, ...opts });
-    },
-  });
-
-  const isLoading =
-    overdueQuery.isLoading ||
-    projectsQuery.isLoading ||
-    approvalsQuery.isLoading ||
-    executionsQuery.isLoading;
-
-  const hasError =
-    overdueQuery.error || projectsQuery.error || approvalsQuery.error || executionsQuery.error;
+  const isLoading = summaryQuery.isLoading;
+  const hasError = summaryQuery.error;
+  const summary = summaryQuery.data;
 
   return (
     <div className="space-y-6">
@@ -95,10 +64,7 @@ export default function DashboardPage() {
         <ErrorBanner
           message="Failed to load some dashboard metrics"
           onRetry={() => {
-            void overdueQuery.refetch();
-            void projectsQuery.refetch();
-            void approvalsQuery.refetch();
-            void executionsQuery.refetch();
+            void summaryQuery.refetch();
           }}
         />
       )}
@@ -111,25 +77,25 @@ export default function DashboardPage() {
             <Card>
               <p className="font-mono text-xs text-zinc-400">Overdue Tasks</p>
               <p className="mt-2 text-2xl font-semibold text-zinc-50">
-                {overdueQuery.data?.meta?.total ?? 0}
+                {summary?.overdueTotal ?? 0}
               </p>
             </Card>
             <Card>
               <p className="font-mono text-xs text-zinc-400">Active Projects</p>
               <p className="mt-2 text-2xl font-semibold text-zinc-50">
-                {projectsQuery.data?.meta?.total ?? 0}
+                {summary?.projectsTotal ?? 0}
               </p>
             </Card>
             <Card>
               <p className="font-mono text-xs text-zinc-400">Pending Approvals</p>
               <p className="mt-2 text-2xl font-semibold text-amber-300">
-                {(approvalsQuery.data?.data ?? []).length}
+                {summary?.pendingApprovalsCount ?? 0}
               </p>
             </Card>
             <Card>
               <p className="font-mono text-xs text-zinc-400">Total Executions</p>
               <p className="mt-2 text-2xl font-semibold text-zinc-50">
-                {executionsQuery.data?.meta?.total ?? 0}
+                {summary?.executionsTotal ?? 0}
               </p>
             </Card>
           </div>
@@ -145,14 +111,14 @@ export default function DashboardPage() {
                   All tasks <ArrowRight className="h-3 w-3" />
                 </Link>
               </div>
-              {(overdueQuery.data?.data ?? []).length === 0 ? (
+              {(summary?.overdueTasks ?? []).length === 0 ? (
                 <EmptyState
                   title="No overdue tasks"
                   description="All open tasks in this workspace are within their due dates."
                 />
               ) : (
                 <div className="space-y-2">
-                  {(overdueQuery.data?.data ?? []).map((t) => (
+                  {(summary?.overdueTasks ?? []).map((t) => (
                     <Link
                       key={t.id}
                       href={`/app/tasks/${t.id}`}
@@ -176,14 +142,14 @@ export default function DashboardPage() {
                   All executions <ArrowRight className="h-3 w-3" />
                 </Link>
               </div>
-              {(executionsQuery.data?.data ?? []).length === 0 ? (
+              {(summary?.recentExecutions ?? []).length === 0 ? (
                 <EmptyState
                   title="No executions yet"
                   description="Run a workflow from the Command Center to see verified execution results."
                 />
               ) : (
                 <div className="space-y-2">
-                  {(executionsQuery.data?.data ?? []).map((ex) => (
+                  {(summary?.recentExecutions ?? []).map((ex) => (
                     <Link
                       key={ex.id}
                       href={`/app/workflows/${ex.workflowId}`}

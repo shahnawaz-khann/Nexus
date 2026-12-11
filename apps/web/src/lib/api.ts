@@ -34,6 +34,7 @@ export interface ApiFetchOptions {
   workspaceId?: string | null;
   idempotencyKey?: string;
   signal?: AbortSignal;
+  timeoutMs?: number;
 }
 
 export async function apiFetch<T>(
@@ -57,12 +58,45 @@ export async function apiFetch<T>(
     headers['Idempotency-Key'] = options.idempotencyKey;
   }
 
-  const res = await fetch(`${getApiBaseUrl()}${path}`, {
-    method: options.method ?? 'GET',
-    headers,
-    ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
-    ...(options.signal ? { signal: options.signal } : {}),
-  });
+  const timeoutMs = options.timeoutMs ?? 35_000;
+  const timeoutController = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    timeoutController.abort();
+  }, timeoutMs);
+
+  const onExternalAbort = () => timeoutController.abort();
+  if (options.signal) {
+    if (options.signal.aborted) {
+      clearTimeout(timer);
+      timeoutController.abort();
+    } else {
+      options.signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(`${getApiBaseUrl()}${path}`, {
+      method: options.method ?? 'GET',
+      headers,
+      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+      signal: timeoutController.signal,
+    });
+  } catch (err) {
+    if (timedOut) {
+      throw new ApiClientError(
+        504,
+        'REQUEST_TIMEOUT',
+        'The NEXUS API is taking longer than expected to respond (it may be waking up from sleep). Please retry.',
+      );
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    options.signal?.removeEventListener('abort', onExternalAbort);
+  }
 
   const payload = (await res.json().catch(() => null)) as
     | ApiSuccessResponse<T>

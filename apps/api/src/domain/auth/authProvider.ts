@@ -28,14 +28,27 @@ export function normalizeEmail(email: string): string {
 
 export class ClerkAuthProvider implements AuthProvider {
   private readonly clerkClient;
+  private readonly authorizedParties?: string[];
+  private readonly jwtKey?: string;
 
-  constructor(private readonly secretKey: string) {
+  constructor(
+    private readonly secretKey: string,
+    options?: { authorizedParties?: string[]; jwtKey?: string },
+  ) {
     this.clerkClient = createClerkClient({ secretKey });
+    this.authorizedParties = options?.authorizedParties;
+    this.jwtKey = options?.jwtKey;
   }
 
   async verifyBearerToken(token: string): Promise<VerifiedTokenSubject> {
     try {
-      const payload = await verifyToken(token, { secretKey: this.secretKey });
+      const payload = await verifyToken(token, {
+        secretKey: this.secretKey,
+        ...(this.jwtKey ? { jwtKey: this.jwtKey } : {}),
+        ...(this.authorizedParties && this.authorizedParties.length > 0
+          ? { authorizedParties: this.authorizedParties }
+          : {}),
+      });
       if (!payload.sub) {
         throw new AppError(401, ApiErrorCode.UNAUTHORIZED, 'Invalid authentication token');
       }
@@ -142,5 +155,13 @@ export function createAuthProvider(env: Env): AuthProvider {
   if (!env.CLERK_SECRET_KEY) {
     throw new Error('CLERK_SECRET_KEY is required when AUTH_PROVIDER=clerk');
   }
-  return new ClerkAuthProvider(env.CLERK_SECRET_KEY);
+  const authorizedParties = env.CLERK_AUTHORIZED_PARTIES
+    ?.split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const jwtKey = env.CLERK_JWT_KEY?.trim().replace(/\\n/g, '\n') || undefined;
+  return new ClerkAuthProvider(env.CLERK_SECRET_KEY, {
+    ...(authorizedParties && authorizedParties.length > 0 ? { authorizedParties } : {}),
+    ...(jwtKey ? { jwtKey } : {}),
+  });
 }

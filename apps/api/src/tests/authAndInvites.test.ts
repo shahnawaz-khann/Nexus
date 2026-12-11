@@ -413,4 +413,44 @@ describe('Clerk Profile Sync & Invitation Email Verification', () => {
     expect(orgsRes.body.data[0].id).toBe(orgId);
     expect(orgsRes.body.data[0].workspaces[0].id).toBe(wsId);
   });
+
+  it('serves /bootstrap and /dashboard/summary in a single round-trip with strict tenant scoping', async () => {
+    const token = 'Bearer test:c_boot_1:boot@acme.com:Boot Owner';
+
+    const unauthRes = await request(app).get('/api/v1/bootstrap');
+    expect(unauthRes.status).toBe(401);
+
+    const orgRes = await request(app)
+      .post('/api/v1/orgs')
+      .set('Authorization', token)
+      .send({ name: 'Bootstrap Corp', slug: 'bootstrap-corp' });
+    expect(orgRes.status).toBe(201);
+    const orgId = orgRes.body.data.organization.id as string;
+    const wsId = orgRes.body.data.defaultWorkspace.id as string;
+
+    const bootRes = await request(app).get('/api/v1/bootstrap').set('Authorization', token);
+    expect(bootRes.status).toBe(200);
+    expect(bootRes.body.data.user.email).toBe('boot@acme.com');
+    expect(bootRes.body.data.organizations).toHaveLength(1);
+    expect(bootRes.body.data.organizations[0].id).toBe(orgId);
+
+    const projRes = await request(app)
+      .post('/api/v1/projects')
+      .set('Authorization', token)
+      .set('X-Organization-Id', orgId)
+      .set('X-Workspace-Id', wsId)
+      .send({ name: 'Boot Project' });
+    expect(projRes.status).toBe(201);
+
+    const summaryRes = await request(app)
+      .get('/api/v1/dashboard/summary')
+      .set('Authorization', token)
+      .set('X-Organization-Id', orgId)
+      .set('X-Workspace-Id', wsId);
+    expect(summaryRes.status).toBe(200);
+    expect(summaryRes.body.data.projectsTotal).toBe(1);
+    expect(summaryRes.body.data.overdueTotal).toBe(0);
+    expect(summaryRes.body.data.pendingApprovalsCount).toBe(0);
+    expect(summaryRes.body.data.executionsTotal).toBe(0);
+  });
 });

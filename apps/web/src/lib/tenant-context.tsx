@@ -73,7 +73,7 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
       setSelectedWsId(null);
       const isNotCurrentUserBootstrap = (query: { queryKey: readonly unknown[] }) => {
         const key = query.queryKey[0];
-        if (key === 'me' || key === 'orgs') {
+        if (key === 'bootstrap' || key === 'me' || key === 'orgs') {
           return query.queryKey[1] !== userId;
         }
         return true;
@@ -90,27 +90,20 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
 
   const queryEnabled = isLoaded && isSignedIn && Boolean(userId);
 
-  const meQuery = useQuery({
-    queryKey: ['me', userId],
+  const bootstrapQuery = useQuery({
+    queryKey: ['bootstrap', userId],
     enabled: queryEnabled,
     queryFn: async ({ signal }) => {
       const token = await getToken();
-      const res = await apiFetch<UserProfileDto>('/me', { token, signal });
+      const res = await apiFetch<{
+        user: UserProfileDto;
+        organizations: OrganizationDto[];
+      }>('/bootstrap', { token, signal });
       return res.data;
     },
   });
 
-  const orgsQuery = useQuery({
-    queryKey: ['orgs', userId],
-    enabled: queryEnabled,
-    queryFn: async ({ signal }) => {
-      const token = await getToken();
-      const res = await apiFetch<OrganizationDto[]>('/orgs', { token, signal });
-      return res.data;
-    },
-  });
-
-  const organizations = orgsQuery.data ?? [];
+  const organizations = bootstrapQuery.data?.organizations ?? [];
   const activeOrg =
     organizations.find((o) => o.id === selectedOrgId) ?? organizations[0] ?? null;
   const activeWorkspace =
@@ -140,12 +133,12 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
   );
 
   const refreshOrganizations = useCallback(async () => {
-    await orgsQuery.refetch();
-  }, [orgsQuery]);
+    await bootstrapQuery.refetch();
+  }, [bootstrapQuery]);
 
   const retry = useCallback(async () => {
-    await Promise.all([meQuery.refetch(), orgsQuery.refetch()]);
-  }, [meQuery, orgsQuery]);
+    await bootstrapQuery.refetch();
+  }, [bootstrapQuery]);
 
   const can = useCallback(
     (permission: Permission) => {
@@ -158,13 +151,13 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
   return (
     <TenantContext.Provider
       value={{
-        me: meQuery.data ?? null,
+        me: bootstrapQuery.data?.user ?? null,
         organizations,
         activeOrg,
         activeWorkspace,
         role: activeOrg?.role ?? null,
-        isLoading: !isLoaded || (isSignedIn && (meQuery.isLoading || orgsQuery.isLoading)),
-        error: (meQuery.error as Error | null) ?? (orgsQuery.error as Error | null),
+        isLoading: !isLoaded || (isSignedIn && bootstrapQuery.isLoading),
+        error: bootstrapQuery.error as Error | null,
         setActiveTenant,
         refreshOrganizations,
         retry,

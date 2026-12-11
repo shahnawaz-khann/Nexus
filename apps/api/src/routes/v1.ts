@@ -111,6 +111,21 @@ export function createV1Router(authProvider: AuthProvider, llmProvider: LLMProvi
   // ---------------------------------------------------------------------------
   // Authenticated Non-Tenant-Scoped Bootstrap Routes
   // ---------------------------------------------------------------------------
+  router.get('/bootstrap', requireAuth, async (req, res, next) => {
+    try {
+      const organizations = await listUserOrganizations(req.authUser!.id);
+      res.json({
+        success: true,
+        data: {
+          user: req.authUser,
+          organizations,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.get('/me', requireAuth, (req, res) => {
     res.json({ success: true, data: req.authUser });
   });
@@ -155,6 +170,37 @@ export function createV1Router(authProvider: AuthProvider, llmProvider: LLMProvi
   // ---------------------------------------------------------------------------
   const tenantRouter = Router();
   tenantRouter.use(requireAuth, requireTenantContext);
+
+  tenantRouter.get(
+    '/dashboard/summary',
+    requirePermission(Permission.PROJECT_READ),
+    requirePermission(Permission.TASK_READ),
+    async (req, res, next) => {
+      try {
+        const tenant = req.tenant!;
+        const [overdueResult, projectsResult, pendingApprovals, executionsResult] = await Promise.all([
+          listTasks(tenant, { overdue: true, page: 1, pageSize: 5 }),
+          listProjects(tenant, { page: 1, pageSize: 5 }),
+          listApprovals(tenant, ApprovalStatus.PENDING),
+          listExecutions(tenant, 1, 5),
+        ]);
+
+        res.json({
+          success: true,
+          data: {
+            overdueTasks: overdueResult.items,
+            overdueTotal: overdueResult.total,
+            projectsTotal: projectsResult.total,
+            pendingApprovalsCount: pendingApprovals.length,
+            recentExecutions: executionsResult.items,
+            executionsTotal: executionsResult.total,
+          },
+        });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
 
   // Organizations (current tenant)
   tenantRouter.get('/org', requirePermission(Permission.ORG_READ), async (req, res, next) => {
